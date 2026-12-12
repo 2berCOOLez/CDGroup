@@ -1,0 +1,64 @@
+# Gradle, Kotlin and build output
+.gradle/
+.kotlin/
+**/build/
+**/out/
+**/dist/
+node_modules/
+.externalNativeBuild/
+.cxx/
+/captures/
+/app/release/
+/app/debug/
+
+# IDE and local tooling
+.idea/
+*.iml
+.vscode/
+.codex/
+.agents/
+
+# Machine-specific configuration and credentials
+local.properties
+supabase.properties
+.env
+.env.*
+!.env.example
+!.env.*.example
+*keystore.properties
+key.properties
+secrets.properties
+credentials.json
+service-account*.json
+serviceAccount*.json
+google-services.json
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Generated assets, logs and temporary files
+/generated_images/
+*.apk
+*.aab
+*.apks
+*.hprof
+*.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.rej
+*.swp
+*.swo
+*~
+
+# OS metadata
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+/discord-bot/

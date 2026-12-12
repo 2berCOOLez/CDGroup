@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- CDG wordmark, centered within the adaptive icon safe area. -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.9"
+        android:scaleY="0.9">
+        <path
+            android:fillColor="#0F172A"
+            android:pathData="M41,48.5L36.5,50.5C35.7,48.6 34.4,47.8 32.6,47.8C29.9,47.8 28.3,50 28.3,54C28.3,58 29.9,60.2 32.6,60.2C34.4,60.2 35.8,59.2 36.5,57.5L41,59.5C39.7,62.9 36.8,65 32.5,65C26.5,65 23,60.7 23,54C23,47.3 26.5,43 32.5,43C36.8,43 39.7,45 41,48.5Z" />
+        <path
+            android:fillColor="#0F172A"
+            android:fillType="evenOdd"
+            android:pathData="M42.5,43.5H50C56.7,43.5 60.3,47.3 60.3,54C60.3,60.7 56.7,64.5 50,64.5H42.5ZM47.7,48.1V59.9H49.8C53.3,59.9 55,58 55,54C55,50 53.3,48.1 49.8,48.1Z" />
+        <path
+            android:fillColor="#0F172A"
+            android:pathData="M79.3,48.3L74.9,50.4C74,48.7 72.8,47.8 71,47.8C68,47.8 66.3,50 66.3,54C66.3,58.1 68,60.3 71.1,60.3C73.5,60.3 74.7,59.1 74.9,57.1H70.8V53H80V56C80,61.8 76.7,65 71,65C64.7,65 61,60.7 61,54C61,47.4 64.8,43 71,43C75,43 77.8,44.9 79.3,48.3Z" />
+        <path
+            android:fillColor="#2563EB"
+            android:pathData="M85,59a2.75,2.75 0,1 1,0 5.5a2.75,2.75 0,1 1,0 -5.5Z" />
+    </group>
+</vector>
