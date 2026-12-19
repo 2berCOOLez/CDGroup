@@ -21,10 +21,9 @@ class SupabaseProfileRepository(private val client: SupabaseClient) : ProfileRep
             put("p_student_id", studentId)
         }).decodeList<StudentProfileStats>().firstOrNull()
 
-    override suspend fun findPublicProfile(userId: String?, username: String?): PublicProfile? {
+    override suspend fun findPublicProfile(userId: String): PublicProfile? {
         val row = client.postgrest.rpc("find_public_profile", buildJsonObject {
-            userId?.let { put("p_user_id", it) }
-            username?.let { put("p_username", it) }
+            put("p_user_id", userId)
         }).decodeList<ProfileRow>().firstOrNull() ?: return null
         val avatar = row.avatarPath?.let { downloadAvatar(it) }
         return PublicProfile(row.toProfile(avatar), UserRole.fromDatabase(row.role) == UserRole.TEACHER)

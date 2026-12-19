@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.viewModelScope
 import com.example.cdgroup.data.SessionViewModel
 import com.example.cdgroup.feature.common.GroupRules
+import com.example.cdgroup.feature.common.GroupCurrency
+import com.example.cdgroup.feature.common.firstCurrencySymbol
 import com.example.cdgroup.platform.Photo
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -25,6 +27,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -97,6 +101,8 @@ data class GroupDetailState(
     val avatar: Photo? get() = if (draft != null) draft.avatar else group?.avatar
     val cover: Photo? get() = if (draft != null) draft.cover else group?.cover
     val badgeColor: String? get() = group?.badgeColor
+    val emoji: String get() = draft?.emoji ?: group?.emoji ?: GroupCurrency.defaultEmoji
+    val currencyName: String get() = draft?.currencyName ?: group?.currencyName ?: GroupCurrency.defaultName
 
     internal fun isReadyFor(groupId: String): Boolean =
         this.groupId == groupId && !loading && (editing || name.isNotEmpty())
@@ -153,7 +159,7 @@ class GroupDetailViewModel(
         mutableState.value = mutableState.value.copy(homeworkPublishError = false)
     }
 
-    fun publishHomework(groupId: String, draftId: String, text: String, onPublished: () -> Unit) {
+    fun publishHomework(groupId: String, draftId: String, text: String, dueAt: kotlin.time.Instant?, onPublished: () -> Unit) {
         val snapshot = currentState()
         val content = text.trim()
         if (snapshot.groupId != groupId || snapshot.homeworkSource != GroupHomeworkSource.Manual ||
@@ -166,6 +172,7 @@ class GroupDetailViewModel(
                     put("group_id", groupId)
                     put("message_id", draftId)
                     put("content", content)
+                    put("due_at", dueAt?.let { kotlinx.serialization.json.JsonPrimitive(it.toString()) } ?: kotlinx.serialization.json.JsonNull)
                 }) {
                     onConflict = "group_id,message_id"
                     ignoreDuplicates = true
@@ -339,16 +346,18 @@ class GroupDetailViewModel(
         mutableState.value = GroupDetailState(groupId = groupId)
         dataScope.launch {
             try {
-                repository.load(groupId)
-                val participants = client.postgrest.rpc(
-                    "get_group_participants_with_avatars", buildJsonObject { put("p_group_id", groupId) }
-                ).decodeList<GroupMember>()
-                val members = coroutineScope {
-                    participants.map { member ->
+                val (members, homeworkSource) = coroutineScope {
+                    val group = async { repository.load(groupId) }
+                    val source = async { loadHomeworkSource(groupId) }
+                    val participants = client.postgrest.rpc(
+                        "get_group_participants_with_avatars", buildJsonObject { put("p_group_id", groupId) }
+                    ).decodeList<GroupMember>()
+                    val downloads = Semaphore(6)
+                    val membersWithPhotos = participants.map { member ->
                         async {
                             val photo = member.avatarPath?.let { path ->
                                 try {
-                                    client.storage["avatars"].downloadAuthenticated(path)
+                                    downloads.withPermit { client.storage["avatars"].downloadAuthenticated(path) }
                                 } catch (cause: CancellationException) {
                                     throw cause
                                 } catch (_: Exception) {
@@ -358,16 +367,8 @@ class GroupDetailViewModel(
                             member.copy(avatar = photo?.let(::Photo))
                         }
                     }.awaitAll().toPersistentList()
-                }
-                val homeworkSource = try {
-                    val discordGroup = client.from("discord_homework_groups").select {
-                        filter { eq("group_id", groupId) }
-                    }.decodeList<JsonObject>().isNotEmpty()
-                    if (discordGroup) GroupHomeworkSource.Discord else GroupHomeworkSource.Manual
-                } catch (cause: CancellationException) {
-                    throw cause
-                } catch (_: Exception) {
-                    GroupHomeworkSource.Unavailable
+                    group.await()
+                    membersWithPhotos to source.await()
                 }
                 if (version == groupLoadVersion) {
                     repository.setParticipantCount(groupId, members.size)
@@ -383,6 +384,17 @@ class GroupDetailViewModel(
                 )
             }
         }
+    }
+
+    private suspend fun loadHomeworkSource(groupId: String): GroupHomeworkSource = try {
+        val discordGroup = client.from("discord_homework_groups").select {
+            filter { eq("group_id", groupId) }
+        }.decodeList<JsonObject>().isNotEmpty()
+        if (discordGroup) GroupHomeworkSource.Discord else GroupHomeworkSource.Manual
+    } catch (cause: CancellationException) {
+        throw cause
+    } catch (_: Exception) {
+        GroupHomeworkSource.Unavailable
     }
 
     fun reset() {
@@ -412,6 +424,8 @@ class GroupDetailViewModel(
 
     fun setName(value: String) = updateDraft { it.copy(name = value.take(GroupRules.nameMaxLength)) }
     fun setDescription(value: String) = updateDraft { it.copy(description = value.take(GroupRules.descriptionMaxLength)) }
+    fun setCurrencyEmoji(value: String) = updateDraft { it.copy(emoji = firstCurrencySymbol(value)) }
+    fun setCurrencyName(value: String) = updateDraft { it.copy(currencyName = value.take(GroupCurrency.nameMaxLength)) }
     fun removeAvatar() = updateDraft { it.copy(avatar = null, avatarChanged = false, avatarRemoved = true) }
     fun removeCover() = updateDraft { it.copy(cover = null, coverChanged = false, coverRemoved = true) }
 
@@ -425,12 +439,16 @@ class GroupDetailViewModel(
         else updateDraft { it.copy(cover = Photo(bytes), coverChanged = true, coverRemoved = false) }
     }
 
-    fun save() {
+    fun save(onSaved: () -> Unit = {}) {
         val snapshot = mutableState.value
         val id = snapshot.groupId ?: return
         val draft = snapshot.draft ?: return
         if (draft.name.isBlank()) {
             mutableState.value = snapshot.copy(group = null, error = "Введите название группы")
+            return
+        }
+        if (!GroupCurrency.isValid(draft.emoji, draft.currencyName)) {
+            mutableState.value = snapshot.copy(error = "Укажите символ и название валюты")
             return
         }
         if (snapshot.saving) return
@@ -439,6 +457,7 @@ class GroupDetailViewModel(
             try {
                 repository.save(id, draft)
                 mutableState.value = mutableState.value.copy(saving = false, draft = null)
+                onSaved()
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {

@@ -27,7 +27,7 @@ data class StudentProfileStats(
 
 interface ProfileRepository {
     suspend fun loadStudentStats(groupId: String, studentId: String): StudentProfileStats?
-    suspend fun findPublicProfile(userId: String?, username: String?): PublicProfile?
+    suspend fun findPublicProfile(userId: String): PublicProfile?
     suspend fun load(): UserProfile
     suspend fun save(fullName: String, username: String, bio: String, avatar: ByteArray?, removeAvatar: Boolean): UserProfile
 }

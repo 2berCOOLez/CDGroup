@@ -17,46 +17,61 @@ import kotlin.math.sin
 private const val MaxBufferWidth = 960
 private const val MaxBufferHeight = 540
 private const val CycleMillis = 18_000.0
+private const val FrameIntervalMillis = 33.0
 
 @Composable
 internal actual fun AnimatedMeshBackground(modifier: Modifier) {
-    DisposableEffect(Unit) {
+    val dark = LocalAppColors.current.isDark
+    DisposableEffect(dark) {
         val canvas = document.getElementById("mesh-background") as? HTMLCanvasElement
         val context = canvas?.getContext("2d", js("({ alpha: false })")) as? CanvasRenderingContext2D
         if (canvas == null || context == null) return@DisposableEffect onDispose {}
 
-        val background = MeshCanvas(canvas, context)
+        val background = MeshCanvas(canvas, context, dark)
+        val reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
         val resize = EventListener { background.resize() }
+        val motion = EventListener {
+            if (reducedMotion.matches) background.stop() else background.start()
+        }
         window.addEventListener("resize", resize)
+        reducedMotion.addEventListener("change", motion)
         background.resize()
-        background.start()
+        if (!reducedMotion.matches) background.start()
 
         onDispose {
             background.stop()
             window.removeEventListener("resize", resize)
+            reducedMotion.removeEventListener("change", motion)
         }
     }
 }
 
 private class MeshCanvas(
     private val canvas: HTMLCanvasElement,
-    private val context: CanvasRenderingContext2D
+    private val context: CanvasRenderingContext2D,
+    private val dark: Boolean
 ) {
     private var radius = 0.0
     private var blue: HTMLCanvasElement? = null
     private var mint: HTMLCanvasElement? = null
-    private var frameRequest = 0
+    private var frameRequest: Int? = null
+    private var lastFrame = Double.NEGATIVE_INFINITY
     private val renderFrame: (Double) -> Unit = { time ->
-        draw(time)
+        frameRequest = null
+        if (time - lastFrame >= FrameIntervalMillis) {
+            draw(time)
+            lastFrame = time
+        }
         start()
     }
 
     fun start() {
-        frameRequest = window.requestAnimationFrame(renderFrame)
+        if (frameRequest == null) frameRequest = window.requestAnimationFrame(renderFrame)
     }
 
     fun stop() {
-        window.cancelAnimationFrame(frameRequest)
+        frameRequest?.let(window::cancelAnimationFrame)
+        frameRequest = null
     }
 
     fun resize() {
@@ -72,9 +87,11 @@ private class MeshCanvas(
         canvas.width = bufferWidth
         canvas.height = bufferHeight
         radius = spotRadius
-        context.fillStyle = "#f6f8fc"
-        blue = lightSpot(radius, "rgba(186, 230, 253, 0.36)", "rgba(186, 230, 253, 0)")
-        mint = lightSpot(radius, "rgba(209, 250, 229, 0.32)", "rgba(209, 250, 229, 0)")
+        context.fillStyle = if (dark) "#0b0f19" else "#fafbfd"
+        blue = if (dark) lightSpot(radius, "rgba(30, 58, 138, 0.28)", "rgba(30, 58, 138, 0)")
+        else lightSpot(radius, "rgba(186, 230, 253, 0.36)", "rgba(186, 230, 253, 0)")
+        mint = if (dark) lightSpot(radius, "rgba(6, 78, 59, 0.22)", "rgba(6, 78, 59, 0)")
+        else lightSpot(radius, "rgba(209, 250, 229, 0.32)", "rgba(209, 250, 229, 0)")
         draw(window.performance.now())
     }
 

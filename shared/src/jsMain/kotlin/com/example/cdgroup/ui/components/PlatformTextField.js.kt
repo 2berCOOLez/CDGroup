@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,6 +24,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.HtmlElementView
+import com.example.cdgroup.ui.theme.LocalAppColors
 import com.example.cdgroup.ui.navigation.LocalScreenActive
 import kotlinx.browser.document
 import org.w3c.dom.HTMLDivElement
@@ -30,6 +32,14 @@ import org.w3c.dom.HTMLElement
 import org.w3c.dom.HTMLInputElement
 import org.w3c.dom.HTMLTextAreaElement
 import org.w3c.dom.events.KeyboardEvent
+
+internal actual class PlatformTextFieldFocusRequester actual constructor() {
+    internal var element: HTMLElement? = null
+
+    actual fun requestFocus() {
+        element?.focus()
+    }
+}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -53,15 +63,22 @@ internal actual fun PlatformTextField(
     onSubmit: (() -> Unit)?,
     selectAllOnFocus: Boolean,
     appearance: NativeFieldAppearance,
+    focusRequester: PlatformTextFieldFocusRequester?,
+    onFocusChanged: ((Boolean) -> Unit)?,
     fallback: @Composable () -> Unit
 ) {
+    val dark = LocalAppColors.current.isDark
     val change = rememberUpdatedState(onValueChange)
     val submit = rememberUpdatedState(onSubmit)
     val selectAll = rememberUpdatedState(selectAllOnFocus)
+    val focusChanged = rememberUpdatedState(onFocusChanged)
     val active = LocalScreenActive.current && visible
     var composing by remember { mutableStateOf(false) }
     var inputRevision by remember { mutableIntStateOf(0) }
     var submitRequests by remember { mutableIntStateOf(0) }
+    DisposableEffect(focusRequester) {
+        onDispose { focusRequester?.element = null }
+    }
     // A user can press Enter immediately after pasting. Let the input's state
     // reach the caller before invoking its latest submit/validation callback.
     LaunchedEffect(submitRequests) {
@@ -74,8 +91,11 @@ internal actual fun PlatformTextField(
     val compositionActive = composing
     val outlined = appearance == NativeFieldAppearance.Outlined
     val number = appearance == NativeFieldAppearance.Number
+    val emoji = appearance == NativeFieldAppearance.Emoji
+    val time = appearance == NativeFieldAppearance.Time
     val height = when {
-        number -> 60.dp
+        time -> 58.dp
+        number || emoji -> 52.dp
         !outlined && singleLine -> 28.dp
         singleLine -> 56.dp
         else -> (32 + 22 * minLines.coerceAtLeast(2)).dp
@@ -95,6 +115,9 @@ internal actual fun PlatformTextField(
                         box-sizing: border-box; position: relative; display: flex;
                         width: 100%; height: 100%; border-radius: 16px;
                     """.trimIndent()
+                    val placeholderStyle = document.createElement("style")
+                    placeholderStyle.textContent = ".cdgroup-native-input::placeholder { color: var(--field-placeholder); opacity: 1; }"
+                    appendChild(placeholderStyle)
                     val prefixElement = document.createElement("span") as HTMLElement
                     prefixElement.setAttribute("aria-hidden", "true")
                     prefixElement.style.cssText = """
@@ -107,6 +130,7 @@ internal actual fun PlatformTextField(
                     } else {
                         (document.createElement("textarea") as HTMLTextAreaElement).apply { rows = minLines }
                     }
+                    control.className = "cdgroup-native-input"
                     control.style.cssText = """
                         box-sizing: border-box; flex: 1; min-width: 0; width: 100%; height: 100%;
                         border: 0; outline: none; border-radius: 15px; background: transparent;
@@ -129,11 +153,13 @@ internal actual fun PlatformTextField(
                         }
                     })
                     control.addEventListener("focus", {
-                        if (outlined) style.borderColor = if (getAttribute("data-error") == "true") "#a4262c" else "#5067c7"
+                        if (outlined) style.borderColor = if (getAttribute("data-error") == "true") "#a4262c" else getAttribute("data-focus-border") ?: "#5067c7"
                         if (selectAll.value) control.selectText()
+                        focusChanged.value?.invoke(true)
                     })
                     control.addEventListener("blur", {
-                        if (outlined) style.borderColor = if (getAttribute("data-error") == "true") "#a4262c" else "#7d8ca8"
+                        if (outlined) style.borderColor = if (getAttribute("data-error") == "true") "#a4262c" else getAttribute("data-idle-border") ?: "#7d8ca8"
+                        focusChanged.value?.invoke(false)
                     })
                     control.addEventListener("keydown", { event ->
                         val key = event as KeyboardEvent
@@ -150,6 +176,7 @@ internal actual fun PlatformTextField(
             },
             update = { container ->
                 val control = container.querySelector("input, textarea") as HTMLElement
+                focusRequester?.element = control
                 val keyboardType = keyboardOptions.keyboardType
                 if (control is HTMLInputElement) {
                     val type = when (keyboardType) {
@@ -198,18 +225,32 @@ internal actual fun PlatformTextField(
                 prefixElement.style.display = if (prefix.isEmpty()) "none" else "block"
                 control.style.padding = if (outlined) "16px" else "0"
                 if (prefix.isNotEmpty()) control.style.paddingLeft = "34px"
-                control.style.color = if (number) "#c4f038" else "#1c211e"
-                control.style.setProperty("caret-color", if (number) "#c4f038" else "#5067c7")
-                control.style.fontSize = if (number) "44px" else "16px"
-                control.style.lineHeight = if (number) "60px" else "22px"
-                control.style.fontWeight = if (number) "800" else "400"
+                prefixElement.style.color = if (dark) "#f8fafc" else "#1c211e"
+                control.style.setProperty("--field-placeholder", if (dark) "#94a3b8" else "#757575")
+                control.style.setProperty("color-scheme", if (dark) "dark" else "light")
+                control.style.color = if (dark) "#f8fafc" else if (number || time) "#0f172a" else "#1c211e"
+                control.style.setProperty("caret-color", if (dark) "#3b82f6" else if (time) "#2563eb" else if (number) "#234bd9" else "#5067c7")
+                control.style.fontSize = when {
+                    emoji -> "26px"
+                    number -> "36px"
+                    time -> "28px"
+                    else -> "16px"
+                }
+                control.style.lineHeight = "${if (number || emoji || time) height.value.toInt() else 22}px"
+                control.style.fontWeight = if (number || time) "700" else "400"
+                control.style.textAlign = if (number || emoji || time) "center" else "start"
+                control.style.setProperty("font-variant-numeric", if (number || time) "tabular-nums" else "normal")
                 container.setAttribute("data-error", isError.toString())
+                val focusBorder = if (dark) "rgba(255,255,255,.14)" else "#5067c7"
+                val idleBorder = if (dark) "rgba(255,255,255,.14)" else "#7d8ca8"
+                container.setAttribute("data-focus-border", focusBorder)
+                container.setAttribute("data-idle-border", idleBorder)
                 container.style.border = if (outlined) "1px solid " + when {
                     isError -> "#a4262c"
-                    document.activeElement == control -> "#5067c7"
-                    else -> "#7d8ca8"
+                    document.activeElement == control -> focusBorder
+                    else -> idleBorder
                 } else "0"
-                container.style.backgroundColor = if (outlined) "rgba(255,255,255,.60)" else "transparent"
+                container.style.backgroundColor = if (outlined) { if (dark) "rgba(255,255,255,.07)" else "rgba(255,255,255,.60)" } else "transparent"
                 container.style.opacity = if (enabled) "1" else ".6"
                 container.style.visibility = if (active) "visible" else "hidden"
                 if (!active || !enabled) control.blur()

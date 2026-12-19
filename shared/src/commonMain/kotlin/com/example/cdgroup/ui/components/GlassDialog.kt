@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.cdgroup.ui.theme.LocalAppColors
 import com.example.cdgroup.platform.BackHandler
 
 private val GlassDialogScrim = Color.Black.copy(alpha = 0.25f)
@@ -48,7 +49,10 @@ internal fun GlassDialog(
     backgroundOpacity: Float = 0.96f,
     backgroundBaseColor: Color = Color.Transparent,
     cornerRadius: Dp = GlassDialogCornerRadius,
+    scrimColor: Color = GlassDialogScrim,
+    panelModifier: Modifier = Modifier.safeDrawingPadding(),
     enter: EnterTransition = fadeIn(tween(120)),
+    panelPadding: Dp = 24.dp,
     content: @Composable () -> Unit
 ) {
     val dismiss = rememberUpdatedState {
@@ -76,22 +80,28 @@ internal fun GlassDialog(
         contentAlignment = Alignment.Center
     ) {
         Box(
-            Modifier.matchParentSize().background(GlassDialogScrim).pointerInput(Unit) {
+            Modifier.fillMaxSize().background(scrimColor).pointerInput(Unit) {
                 detectTapGestures { dismiss.value() }
             }
         )
-        AnimatedVisibility(
-            visibleState = panelVisibility,
-            modifier = Modifier.safeDrawingPadding().padding(24.dp)
-                .widthIn(max = maxWidth)
-                .fillMaxWidth()
-                // A tap on empty space inside the panel must not reach the scrim.
-                .pointerInput(Unit) {}
-                .background(backgroundBaseColor, RoundedCornerShape(cornerRadius)),
-            enter = enter
+        // Keep the scrim outside inset padding so only the panel avoids the IME.
+        Box(
+            Modifier.fillMaxSize().then(panelModifier),
+            contentAlignment = Alignment.Center
         ) {
-            Box(Modifier.fillMaxWidth().glassCard(cornerRadius, opacity = backgroundOpacity, borderColor = Color.White)) {
-                content()
+            AnimatedVisibility(
+                visibleState = panelVisibility,
+                modifier = Modifier.padding(panelPadding)
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    // A tap on empty space inside the panel must not reach the scrim.
+                    .pointerInput(Unit) {}
+                    .background(backgroundBaseColor, RoundedCornerShape(cornerRadius)),
+                enter = enter
+            ) {
+                Box(Modifier.fillMaxWidth().glassCard(cornerRadius, opacity = backgroundOpacity, surfaceColor = LocalAppColors.current.dialogSurface)) {
+                    content()
+                }
             }
         }
     }

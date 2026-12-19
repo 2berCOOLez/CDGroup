@@ -2,9 +2,12 @@ package com.example.cdgroup.feature.group
 
 import androidx.compose.runtime.Immutable
 import com.example.cdgroup.feature.common.GroupRules
+import com.example.cdgroup.feature.common.GroupCurrency
 import com.example.cdgroup.platform.Photo
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.storage.storage
@@ -13,12 +16,17 @@ import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -36,6 +44,8 @@ data class Group(
     @SerialName("avatar_path") val avatarPath: String? = null,
     @SerialName("cover_path") val coverPath: String? = null,
     @SerialName("badge_color") val badgeColor: String? = null,
+    val emoji: String = GroupCurrency.defaultEmoji,
+    @SerialName("currency_name") val currencyName: String = GroupCurrency.defaultName,
     @Transient val avatar: Photo? = null,
     @Transient val cover: Photo? = null,
     @Transient val participantCount: Int = 0
@@ -45,7 +55,7 @@ data class Group(
 interface GroupDataSource {
     suspend fun loadList(teacherOnly: Boolean): List<Group>
     suspend fun load(groupId: String): Group
-    suspend fun create(name: String, description: String, badgeColor: String): Group
+    suspend fun create(name: String, description: String, badgeColor: String, emoji: String, currencyName: String): Group
     suspend fun savePhoto(groupId: String, kind: String, photo: Photo): Group
     suspend fun save(groupId: String, draft: GroupDraft): Group
     suspend fun delete(groupId: String)
@@ -75,8 +85,10 @@ class GroupRepository(private val source: GroupDataSource) {
     }
 
     suspend fun loadList(teacherOnly: Boolean) = request { version ->
-        val loaded = source.loadList(teacherOnly).map { row ->
-            val existing = mutableGroups.value.firstOrNull { it.id == row.id }
+        val rows = source.loadList(teacherOnly)
+        val existingById = mutableGroups.value.associateBy(Group::id)
+        val loaded = rows.map { row ->
+            val existing = existingById[row.id]
             row.copy(
                 cover = existing?.cover.takeIf { existing?.coverPath == row.coverPath },
                 participantCount = if (teacherOnly) row.participantCount else existing?.participantCount ?: 0
@@ -93,11 +105,12 @@ class GroupRepository(private val source: GroupDataSource) {
         group
     }
 
-    suspend fun create(name: String, description: String, badgeColor: String): Group = request { version ->
+    suspend fun create(name: String, description: String, badgeColor: String, emoji: String, currencyName: String): Group = request { version ->
         val cleanName = name.trim()
         require(cleanName.isNotEmpty() && cleanName.length <= GroupRules.nameMaxLength)
         require(description.trim().length <= GroupRules.descriptionMaxLength)
-        source.create(cleanName, description.trim(), badgeColor).also { store(it, version) }
+        require(GroupCurrency.isValid(emoji, currencyName))
+        source.create(cleanName, description.trim(), badgeColor, emoji, currencyName.trim()).also { store(it, version) }
     }
 
     suspend fun savePhoto(groupId: String, kind: String, photo: Photo): String = request { version ->
@@ -114,6 +127,7 @@ class GroupRepository(private val source: GroupDataSource) {
     suspend fun save(groupId: String, draft: GroupDraft): Group = request { version ->
         require(draft.name.trim().isNotEmpty() && draft.name.trim().length <= GroupRules.nameMaxLength)
         require(draft.description.trim().length <= GroupRules.descriptionMaxLength)
+        require(GroupCurrency.isValid(draft.emoji, draft.currencyName))
         val row = source.save(groupId, draft)
         val group = row.copy(participantCount = mutableGroups.value.firstOrNull { it.id == groupId }?.participantCount ?: 0)
         store(group, version)
@@ -153,29 +167,51 @@ class GroupRepository(private val source: GroupDataSource) {
 }
 
 private class SupabaseGroupDataSource(private val client: SupabaseClient) : GroupDataSource {
-    override suspend fun loadList(teacherOnly: Boolean): List<Group> {
+    override suspend fun loadList(teacherOnly: Boolean): List<Group> = coroutineScope {
         val userId = client.auth.currentUserOrNull()?.id ?: error("No session")
+        val counts = if (teacherOnly) async { loadParticipantCounts(userId) } else null
         val rows = client.from("groups").select {
             if (teacherOnly) filter { eq("teacher_id", userId) }
         }.decodeList<Group>()
-        val counts = if (teacherOnly) {
-            client.from("group_memberships").select().decodeList<Membership>()
-                .groupingBy { it.groupId }.eachCount()
-        } else emptyMap()
-        return rows.map { row -> row.copy(
-            avatar = photo("group_avatars", row.avatarPath),
-            participantCount = if (teacherOnly) (counts[row.id] ?: 0) + 1 else 0
-        ) }
+        val downloads = Semaphore(6)
+        val avatars = rows.map { row ->
+            async { downloads.withPermit { photo("group_avatars", row.avatarPath) } }
+        }
+        val participantCounts = counts?.await().orEmpty()
+        rows.zip(avatars.awaitAll()) { row, avatar ->
+            row.copy(avatar = avatar, participantCount = if (teacherOnly) (participantCounts[row.id] ?: 0) + 1 else 0)
+        }
     }
 
-    override suspend fun load(groupId: String): Group {
+    private suspend fun loadParticipantCounts(teacherId: String): Map<String, Int> {
+        val counts = mutableMapOf<String, Int>()
+        val pageSize = 500L
+        var offset = 0L
+        while (true) {
+            val page = client.from("group_memberships").select(Columns.list("group_id")) {
+                filter { eq("teacher_id", teacherId) }
+                order("group_id", Order.ASCENDING)
+                order("student_id", Order.ASCENDING)
+                range(offset, offset + pageSize - 1)
+            }.decodeList<Membership>()
+            for (membership in page) {
+                counts[membership.groupId] = counts.getOrElse(membership.groupId) { 0 } + 1
+            }
+            if (page.size.toLong() < pageSize) return counts
+            offset += pageSize
+        }
+    }
+
+    override suspend fun load(groupId: String): Group = coroutineScope {
         val row = client.from("groups").select { filter { eq("id", groupId) } }.decodeSingle<Group>()
-        return row.copy(avatar = photo("group_avatars", row.avatarPath), cover = photo("group_covers", row.coverPath))
+        val avatar = async { photo("group_avatars", row.avatarPath) }
+        val cover = photo("group_covers", row.coverPath)
+        row.copy(avatar = avatar.await(), cover = cover)
     }
 
-    override suspend fun create(name: String, description: String, badgeColor: String): Group {
+    override suspend fun create(name: String, description: String, badgeColor: String, emoji: String, currencyName: String): Group {
         val teacherId = client.auth.currentUserOrNull()?.id ?: error("No session")
-        return client.from("groups").insert(GroupInsert(teacherId, name, description, badgeColor)) {
+        return client.from("groups").insert(GroupInsert(teacherId, name, description, badgeColor, emoji, currencyName)) {
             select()
         }.decodeSingle<Group>().copy(participantCount = 1)
     }
@@ -198,6 +234,8 @@ private class SupabaseGroupDataSource(private val client: SupabaseClient) : Grou
         val row = client.from("groups").update({
             set("name", draft.name.trim())
             set("description", draft.description.trim())
+            set("emoji", draft.emoji)
+            set("currency_name", draft.currencyName.trim())
             if (avatarPath != null) set("avatar_path", avatarPath)
             if (draft.avatarRemoved) set("avatar_path", null as String?)
             if (coverPath != null) set("cover_path", coverPath)
@@ -245,9 +283,12 @@ data class GroupDraft(
     val avatarChanged: Boolean = false,
     val avatarRemoved: Boolean = false,
     val coverChanged: Boolean = false,
-    val coverRemoved: Boolean = false
+    val coverRemoved: Boolean = false,
+    val emoji: String = GroupCurrency.defaultEmoji,
+    val currencyName: String = GroupCurrency.defaultName
 ) {
-    constructor(group: Group) : this(group.name, group.description.orEmpty(), group.avatar, group.cover)
+    constructor(group: Group) : this(group.name, group.description.orEmpty(), group.avatar, group.cover,
+        emoji = group.emoji, currencyName = group.currencyName)
 }
 
 @Serializable
@@ -258,7 +299,9 @@ private data class GroupInsert(
     @SerialName("teacher_id") val teacherId: String,
     val name: String,
     val description: String,
-    @SerialName("badge_color") val badgeColor: String
+    @SerialName("badge_color") val badgeColor: String,
+    val emoji: String,
+    @SerialName("currency_name") val currencyName: String
 )
 
 internal suspend fun SupabaseClient.uploadGroupPhoto(groupId: String, kind: String, bytes: ByteArray): String {

@@ -5,6 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.cdgroup.data.SessionViewModel
 import com.example.cdgroup.feature.group.Group
 import com.example.cdgroup.feature.group.GroupRepository
+import com.example.cdgroup.feature.common.isValidUsername
+import com.example.cdgroup.feature.common.normalizeUsername
+import com.example.cdgroup.feature.common.UsernameRules
 import com.example.cdgroup.platform.Photo
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
@@ -63,6 +66,8 @@ class GroupsViewModel(private val client: SupabaseClient, private val repository
         usernames: List<String>,
         cover: Photo?,
         avatar: Photo?,
+        emoji: String,
+        currencyName: String,
         onCreated: (Group, Map<String, String>, List<String>) -> Unit
     ) {
         val cleanName = name.trim()
@@ -71,7 +76,7 @@ class GroupsViewModel(private val client: SupabaseClient, private val repository
         mutableState.value = mutableState.value.copy(creating = true, createError = null)
         dataScope.launch {
             val group = try {
-                repository.create(cleanName, description, badgeColor)
+                repository.create(cleanName, description, badgeColor, emoji, currencyName)
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
@@ -152,16 +157,19 @@ class GroupsViewModel(private val client: SupabaseClient, private val repository
     fun resetGroups() = repository.reset()
 
     suspend fun sendInvitation(groupId: String, username: String): String? {
+        val normalized = normalizeUsername(username)
+        if (!isValidUsername(normalized)) return UsernameRules.validationMessage
         return try {
             client.postgrest.rpc("send_group_invitation", buildJsonObject {
                 put("p_group_id", groupId)
-                put("p_username", username)
+                put("p_username", normalized)
             })
             null
         } catch (cause: CancellationException) {
             throw cause
         } catch (cause: Exception) {
             if (cause.message?.contains("already_member") == true) "Ученик уже в этой группе"
+            else if (cause.message?.contains("student_not_found") == true) "Ученик с таким юзернеймом не найден. Проверь написание"
             else "Не удалось отправить приглашение"
         }
     }

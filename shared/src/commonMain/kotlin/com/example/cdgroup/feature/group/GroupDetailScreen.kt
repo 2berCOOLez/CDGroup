@@ -1,5 +1,7 @@
 package com.example.cdgroup.feature.group
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,8 +32,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -44,7 +44,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,15 +63,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.cdgroup.feature.common.FullscreenPhotoViewer
 import com.example.cdgroup.feature.common.GroupRules
 import com.example.cdgroup.feature.common.PhotoActionMenu
-import com.example.cdgroup.feature.teacher.TeacherHomeworkArchiveScreen
 import com.example.cdgroup.feature.teacher.TeacherHomeworkState
 import com.example.cdgroup.feature.teacher.TeacherHomeworkViewModel
+import com.example.cdgroup.feature.telegram.TelegramGroupSheet
 import com.example.cdgroup.platform.BackHandler
 import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.platform.rememberPhotoPicker
 import com.example.cdgroup.resources.Res
 import com.example.cdgroup.resources.ic_edit
 import com.example.cdgroup.resources.ic_invite
+import com.example.cdgroup.resources.ic_telegram
 import com.example.cdgroup.ui.components.GlassAccent
 import com.example.cdgroup.ui.components.GlassBackButton
 import com.example.cdgroup.ui.components.GlassIconButton
@@ -83,6 +83,8 @@ import com.example.cdgroup.ui.components.PlatformTextField
 import com.example.cdgroup.ui.components.NativeFieldAppearance
 import com.example.cdgroup.ui.components.glassCard
 import com.example.cdgroup.ui.components.glassCardBehind
+import com.example.cdgroup.ui.components.RoundedButton
+import com.example.cdgroup.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
 
@@ -105,6 +107,7 @@ fun GroupDetailScreen(
     onInviteClick: () -> Unit = {},
     teacherHomeworkViewModel: TeacherHomeworkViewModel? = null
 ) {
+    val haptics = LocalAppHaptics.current
     val state by viewModel.state.collectAsStateWithLifecycle()
     val homeworkState = teacherHomeworkViewModel?.state?.collectAsStateWithLifecycle()?.value
         ?.takeIf { it.groupId == groupId }
@@ -115,22 +118,19 @@ fun GroupDetailScreen(
         if (isTeacher) teacherHomeworkViewModel?.load(groupId)
     }
     val homeworkDraft = remember(groupId) { HomeworkDraft() }
+    var showTelegram by remember(groupId) { mutableStateOf(false) }
     var showHomeworkEditor by remember(groupId) { mutableStateOf(false) }
     var homeworkPublished by remember(groupId) { mutableStateOf(false) }
-    var showingHomeworkArchive by remember(groupId) { mutableStateOf(false) }
+    LaunchedEffect(groupId, homeworkPublished) {
+        if (homeworkPublished) {
+            delay(5_000)
+            homeworkPublished = false
+        }
+    }
     var photoMenu by remember(groupId) { mutableStateOf<GroupPhoto?>(null) }
     var viewingPhoto by remember(groupId) { mutableStateOf<Photo?>(null) }
     val avatarPicker = rememberPhotoPicker(512, viewModel::setAvatar)
     val coverPicker = rememberPhotoPicker(1200, viewModel::setCover)
-    if (isTeacher && showingHomeworkArchive && homeworkState != null) {
-        TeacherHomeworkArchiveScreen(
-            groupName = state.name,
-            state = homeworkState,
-            onBack = { showingHomeworkArchive = false },
-            onLoadMore = { teacherHomeworkViewModel.loadMoreArchive() }
-        )
-        return
-    }
     GroupDetailLayout(
         groupId = groupId,
         state = state,
@@ -167,6 +167,7 @@ fun GroupDetailScreen(
             onBack = goBack,
             onParticipantClick = onParticipantClick,
             onInviteClick = onInviteClick,
+            onTelegramClick = if (state.isReadyFor(groupId)) ({ showTelegram = true }) else null,
             onCreateHomework = {
                 viewModel.clearHomeworkPublishError()
                 homeworkPublished = false
@@ -175,20 +176,26 @@ fun GroupDetailScreen(
             homeworkPublished = homeworkPublished,
             homeworkState = homeworkState ?: TeacherHomeworkState(groupId = groupId, loading = true),
             onRefreshHomework = { onSuccess -> teacherHomeworkViewModel?.load(groupId, onSuccess) },
-            onOpenHomeworkArchive = {
-                teacherHomeworkViewModel?.openArchive()
-                showingHomeworkArchive = true
-            },
             bottomClearance = bottomClearance,
             wide = wide,
             onRetry = { state.groupId?.let(viewModel::load) },
             onNameChange = viewModel::setName,
             onDescriptionChange = viewModel::setDescription,
+            onCurrencyEmojiChange = viewModel::setCurrencyEmoji,
+            onCurrencyNameChange = viewModel::setCurrencyName,
             onEdit = viewModel::edit,
-            onSave = viewModel::save,
+            onSave = { viewModel.save { haptics.play(HapticCue.Success) } },
             onPhotoClick = { photoMenu = it },
             onClearRemoveError = viewModel::clearRemoveMemberError,
             onMemberRemove = viewModel::removeMember
+        )
+    }
+    if (isTeacher) {
+        TelegramGroupSheet(
+            groupId = groupId,
+            visible = showTelegram,
+            canSend = state.isReadyFor(groupId) && !state.streakBusy && homeworkDraft.marks.isEmpty(),
+            onDismiss = { showTelegram = false }
         )
     }
     photoMenu?.let { target ->
@@ -211,10 +218,11 @@ fun GroupDetailScreen(
             error = state.homeworkPublishError,
             onDismiss = { showHomeworkEditor = false },
             onEdit = viewModel::clearHomeworkPublishError,
-            onPublish = { draftId, content ->
-                viewModel.publishHomework(groupId, draftId, content) {
+            onPublish = { draftId, content, dueAt ->
+                viewModel.publishHomework(groupId, draftId, content, dueAt) {
                     showHomeworkEditor = false
                     homeworkPublished = true
+                    haptics.play(HapticCue.Success)
                     teacherHomeworkViewModel?.load(groupId)
                 }
             }
@@ -230,16 +238,18 @@ private fun GroupOverview(
     onBack: () -> Unit,
     onParticipantClick: (String) -> Unit,
     onInviteClick: () -> Unit,
+    onTelegramClick: (() -> Unit)?,
     onCreateHomework: () -> Unit,
     homeworkPublished: Boolean,
     homeworkState: TeacherHomeworkState,
     onRefreshHomework: (() -> Unit) -> Unit,
-    onOpenHomeworkArchive: () -> Unit,
     bottomClearance: Dp,
     wide: Boolean,
     onRetry: () -> Unit,
     onNameChange: (String) -> Unit,
     onDescriptionChange: (String) -> Unit,
+    onCurrencyEmojiChange: (String) -> Unit,
+    onCurrencyNameChange: (String) -> Unit,
     onEdit: () -> Unit,
     onSave: () -> Unit,
     onPhotoClick: (GroupPhoto) -> Unit,
@@ -310,10 +320,17 @@ private fun GroupOverview(
                             }
                         }
                         if (isTeacher && !state.editing) {
-                            GlassIconButton(
-                                Res.drawable.ic_invite, "Пригласить ученика", onInviteClick,
-                                Modifier.align(Alignment.TopEnd).padding(10.dp), iconSize = 21.dp
-                            )
+                            Row(
+                                Modifier.align(Alignment.TopEnd).padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (onTelegramClick != null) {
+                                    GlassIconButton(Res.drawable.ic_telegram, "Telegram", onTelegramClick)
+                                }
+                                GlassIconButton(
+                                    Res.drawable.ic_invite, "Пригласить ученика", onInviteClick, iconSize = 21.dp
+                                )
+                            }
                         }
                         Box(
                             Modifier.align(Alignment.BottomStart).padding(start = 16.dp).size(76.dp)
@@ -389,14 +406,28 @@ private fun GroupOverview(
                         }
                     }
                 }
+                if (state.editing) item(key = "currency", contentType = "currency") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = OverviewSectionGap)
+                            .glassCard(20.dp, opacity = 0.65f).padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Валюта группы", color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        GroupCurrencyEditor(
+                            state.emoji, state.currencyName, onCurrencyEmojiChange, onCurrencyNameChange,
+                            enabled = !state.saving, visible = fieldsVisible
+                        )
+                    }
+                }
                 if (error != null) item(key = "error", contentType = "error") {
                     Text(error, Modifier.padding(top = OverviewSectionGap), color = Color(0xFFB3261E))
                 }
                 if (isTeacher && state.editing) item(key = "edit-action", contentType = "edit-action") {
-                    Button(
+                    val shape = RoundedCornerShape(18.dp)
+                    RoundedButton(
                         onClick = onSave, enabled = !state.saving,
                         colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = shape,
                         modifier = Modifier.fillMaxWidth().padding(top = OverviewSectionGap).heightIn(min = 52.dp)
                     ) {
                         Text(if (state.saving) "Сохраняем…" else "Сохранить изменения", fontWeight = FontWeight.Bold)
@@ -411,7 +442,6 @@ private fun GroupOverview(
                             onCreate = onCreateHomework,
                             onRetry = onRetry,
                             onRefresh = onRefreshHomework,
-                            onOpenArchive = onOpenHomeworkArchive,
                             modifier = Modifier.padding(top = OverviewSectionGap)
                         )
                     }
@@ -468,56 +498,15 @@ private fun GroupOverview(
         )
     }
     memberToRemove?.let { member ->
-        BackHandler { if (!state.removingMember) memberToRemove = null }
-        val name = member.fullName?.takeIf { it.isNotBlank() } ?: member.username ?: "Ученик"
-        val danger = Color(0xFFB3261E)
-        if (confirmingRemoval) {
-            var secondsLeft by remember(member.userId) { mutableIntStateOf(3) }
-            LaunchedEffect(member.userId) {
-                while (secondsLeft > 0) {
-                    delay(1000)
-                    secondsLeft--
-                }
-            }
-            AlertDialog(
-                onDismissRequest = { if (!state.removingMember) memberToRemove = null },
-                title = { Text("Удалить ученика из группы?") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Участник «$name» потеряет доступ к группе. Его плюшки и стрики в этой группе будут удалены.")
-                        state.removeMemberError?.let { Text(it, color = danger) }
-                    }
-                },
-                confirmButton = {
-                    val ready = secondsLeft == 0 && !state.removingMember
-                    TextButton(
-                        onClick = { onMemberRemove(member.userId) { memberToRemove = null } },
-                        enabled = ready
-                    ) {
-                        Text(
-                            when {
-                                state.removingMember -> "Удаляем…"
-                                secondsLeft > 0 -> "Да, удалить ($secondsLeft)"
-                                else -> "Да, удалить"
-                            },
-                            color = if (ready) danger else GlassMuted
-                        )
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { memberToRemove = null }, enabled = !state.removingMember) { Text("Отмена") }
-                }
-            )
-        } else {
-            AlertDialog(
-                onDismissRequest = { memberToRemove = null },
-                title = { Text(name) },
-                confirmButton = {
-                    TextButton(onClick = { confirmingRemoval = true }) { Text("Удалить", color = danger) }
-                },
-                dismissButton = { TextButton(onClick = { memberToRemove = null }) { Text("Отмена") } }
-            )
-        }
+        MemberRemovalDialog(
+            member = member,
+            confirming = confirmingRemoval,
+            busy = state.removingMember,
+            error = state.removeMemberError,
+            onDismiss = { memberToRemove = null },
+            onRequestConfirmation = { confirmingRemoval = true },
+            onConfirm = { onMemberRemove(member.userId) { memberToRemove = null } }
+        )
     }
 }
 
@@ -549,6 +538,7 @@ private fun GroupMemberRow(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?
 ) {
+    val haptics = LocalAppHaptics.current
     val tint = if (member.isTeacher) GlassAccent else Color(0xFF176453)
     val pastel = if (member.isTeacher) Color(0xFFE9EEFF) else Color(0xFFE4FBF3)
     val role = if (member.isTeacher) "Учитель" else "Ученик"
@@ -556,8 +546,9 @@ private fun GroupMemberRow(
     Row(
         Modifier.fillMaxWidth().combinedClickable(
             onClick = onClick,
+            hapticFeedbackEnabled = false,
             onLongClickLabel = "Действия с участником",
-            onLongClick = onLongClick
+            onLongClick = onLongClick?.let { action -> { haptics.play(HapticCue.LongPress); action() } }
         ).padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -629,8 +620,14 @@ private fun GroupNameField(name: String, onNameChange: (String) -> Unit, visible
 
 @Composable
 private fun MemberCountBadge(count: Int) {
+    val colors = LocalAppColors.current
+    val background = if (colors.isDark) colors.accentBlue.copy(alpha = 0.18f) else Color(0xFFE9EEFF)
+    val outline = if (colors.isDark) {
+        Modifier.border(1.dp, colors.accentBlue.copy(alpha = 0.30f), CircleShape)
+    } else Modifier
     Text(
-        count.toString(), color = GlassAccent, fontSize = 10.sp, fontWeight = FontWeight.Bold,
-        modifier = Modifier.background(Color(0xFFE9EEFF), CircleShape).padding(horizontal = 8.dp, vertical = 4.dp)
+        count.toString(), color = if (colors.isDark) colors.teacherText else GlassAccent,
+        fontSize = 10.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(background, CircleShape).then(outline).padding(horizontal = 8.dp, vertical = 4.dp)
     )
 }

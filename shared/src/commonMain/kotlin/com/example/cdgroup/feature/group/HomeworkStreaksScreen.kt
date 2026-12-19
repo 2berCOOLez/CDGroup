@@ -1,5 +1,7 @@
 package com.example.cdgroup.feature.group
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -12,8 +14,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,9 +33,12 @@ import com.example.cdgroup.ui.components.GlassBackButton
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 import kotlin.uuid.Uuid
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val HomeworkOptions = listOf(true to "Сделал", false to "Не сделал")
@@ -60,6 +68,7 @@ internal fun HomeworkStreaksScreen(
     onSetStreak: (String, Int) -> Unit
 ) {
     val groupReady = state.isReadyFor(groupId)
+    val haptics = LocalAppHaptics.current
     val streaks = state.streaks.takeIf { groupReady }
     val loadingStreaks = streaks == null && state.streakError == null
     val rankedStudents = streaks?.scores?.keys
@@ -69,6 +78,7 @@ internal fun HomeworkStreaksScreen(
         }
     }
     val places = streaks?.places
+    val scoreWidth = rememberRankingScoreWidth(streaks?.scores?.values.orEmpty())
     val students = remember(state.members, places) {
         if (places == null) emptyList() else state.members
             .filter { !it.isTeacher && it.userId in places }
@@ -76,11 +86,15 @@ internal fun HomeworkStreaksScreen(
     }
     var editing by remember { mutableStateOf<GroupMember?>(null) }
     val ink = GlassInk
-    val selectionColor = Color(0xFFDDE7FF)
+    val colors = LocalAppColors.current
+    val selectionColor = if (colors.isDark) colors.accentBlue.copy(alpha = 0.22f) else Color(0xFFDDE7FF)
+    val switchOutline = if (colors.isDark) Color.White.copy(alpha = 0.14f) else HomeworkSwitchOutline
 
     val itemSpacing = if (compact) 8.dp else 14.dp
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var highlightedStudentId by remember { mutableStateOf<String?>(null) }
+    var highlightJob by remember { mutableStateOf<Job?>(null) }
     val total = rankedStudents?.size ?: 0
     val marked = rankedStudents.orEmpty().count { it in draft.marks }
     val allMarked = rankedStudents != null && draft.marks.keys == rankedStudents
@@ -126,14 +140,27 @@ internal fun HomeworkStreaksScreen(
                             Modifier.fillMaxWidth().glassCard(20.dp, opacity = 0.65f).padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Отметь, кто сделал ДЗ", color = GlassInk, fontWeight = FontWeight.Bold)
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Отметь, кто сделал ДЗ",
+                                    modifier = Modifier.weight(1f),
+                                    color = GlassInk,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                HomeworkInstructionsTooltip()
+                            }
                             if (total > 0) {
                                 Text("Отмечено $marked из $total", color = GlassMuted, fontSize = 14.sp)
                                 LinearProgressIndicator(
                                     progress = { marked.toFloat() / total },
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
                                     color = GlassAccent,
-                                    trackColor = GlassAccent.copy(alpha = 0.12f)
+                                    trackColor = GlassAccent.copy(alpha = 0.12f),
+                                    drawStopIndicator = {}
                                 )
                             }
                         }
@@ -145,35 +172,45 @@ internal fun HomeworkStreaksScreen(
                     val mark by remember(student.userId) {
                         derivedStateOf(structuralEqualityPolicy()) { draft.marks[student.userId] }
                     }
+                    val highlightColor by animateColorAsState(
+                        targetValue = if (isTeacher && highlightedStudentId == student.userId) {
+                            Color(0xFF64748B).copy(alpha = 0.16f)
+                        } else Color.Transparent,
+                        animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                        label = "Unmarked student highlight"
+                    )
                     GroupRankingCard(
                         name = student.fullName,
                         place = streaks.places.getValue(student.userId),
-                        score = score?.let { "🔥 $it" },
+                        score = score?.toString(),
+                        scoreSymbol = "🔥",
+                        scoreWidth = scoreWidth,
                         onClick = if (isTeacher) {
                             if (score != null && !state.streakBusy && state.streakError == null) {
                                 { editing = student }
                             } else null
                         } else {
                             { onParticipantClick(student.userId) }
-                        }
+                        },
+                        highlightColor = highlightColor
                     ) {
                         if (isTeacher) {
                             Row(
                                 Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                                     .clip(HomeworkSwitchShape)
-                                    .border(1.dp, HomeworkSwitchOutline, HomeworkSwitchShape)
+                                    .border(1.dp, switchOutline, HomeworkSwitchShape)
                                     .selectableGroup()
                             ) {
                                 HomeworkOptions.forEachIndexed { index, (done, label) ->
-                                    if (index > 0) VerticalDivider(thickness = 1.dp, color = HomeworkSwitchOutline)
+                                    if (index > 0) VerticalDivider(thickness = 1.dp, color = switchOutline)
                                     val selected = mark == done
                                     val backgroundColor by animateColorAsState(
-                                        targetValue = if (selected) selectionColor else Color.White.copy(alpha = 0.5f),
+                                        targetValue = if (selected) selectionColor else Color.White.copy(alpha = if (colors.isDark) 0.06f else 0.5f),
                                         animationSpec = HomeworkSwitchColorAnimation,
                                         label = "Homework choice background"
                                     )
                                     val textColor by animateColorAsState(
-                                        targetValue = if (selected) GlassAccent else ink,
+                                        targetValue = if (colors.isDark) { if (selected) colors.teacherText else Color.White } else if (selected) GlassAccent else ink,
                                         animationSpec = HomeworkSwitchColorAnimation,
                                         label = "Homework choice text"
                                     )
@@ -181,7 +218,12 @@ internal fun HomeworkStreaksScreen(
                                         Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                                             .background(backgroundColor)
                                             .selectable(selected, enabled = !state.streakBusy, role = Role.RadioButton) {
-                                                draft.marks = draft.marks.put(student.userId, done)
+                                                haptics.play(HapticCue.Selection)
+                                                draft.marks = if (draft.marks[student.userId] == done) {
+                                                    draft.marks.remove(student.userId)
+                                                } else {
+                                                    draft.marks.put(student.userId, done)
+                                                }
                                             }.padding(horizontal = 8.dp, vertical = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -193,32 +235,33 @@ internal fun HomeworkStreaksScreen(
                     }
                 }
                 if (isTeacher && students.isNotEmpty()) item(key = "submit", contentType = "submit") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!allMarked) {
-                            Text(
-                                "Осталось отметить: ${total - marked}. Выбери «Сделал» или «Не сделал» для каждого ученика, чтобы сохранить отметки.",
-                                color = GlassMuted, fontSize = 14.sp, lineHeight = 20.sp
-                            )
-                            if (firstUnmarked >= 0) TextButton(
-                                onClick = {
-                                    // Heading and instructions precede the student rows; loading/error add one item each.
-                                    val studentStart = 2 + (if (showLoading) 1 else 0) + (if (showError) 1 else 0)
-                                    scope.launch { listState.animateScrollToItem(studentStart + firstUnmarked) }
-                                },
-                                enabled = !state.streakBusy,
-                                colors = ButtonDefaults.textButtonColors(contentColor = GlassAccent)
-                            ) { Text("Перейти к пропущенному") }
-                        } else {
-                            Text("Все ученики отмечены", color = GlassMuted, fontSize = 14.sp)
-                        }
-                        Button(
+                    Box(Modifier.padding(top = 8.dp)) {
+                        RoundedButton(
                             onClick = {
-                                onReview(draft.submissionId, draft.marks) {
-                                    draft.marks = persistentMapOf()
-                                    draft.submissionId = Uuid.random().toString()
+                                highlightJob?.cancel()
+                                if (firstUnmarked >= 0) {
+                                    haptics.play(HapticCue.Warning)
+                                    val studentId = students[firstUnmarked].userId
+                                    // Heading and instructions precede the student rows; loading/error add one item each.
+                                    val studentStart = 3 + (if (showLoading) 1 else 0) + (if (showError) 1 else 0)
+                                    highlightJob = scope.launch {
+                                        highlightedStudentId = null
+                                        try {
+                                            listState.animateScrollToItem(studentStart + firstUnmarked)
+                                            highlightedStudentId = studentId
+                                            delay(450)
+                                        } finally {
+                                            highlightedStudentId = null
+                                        }
+                                    }
+                                } else if (allMarked && !state.streakBusy && state.streakError == null) {
+                                    onReview(draft.submissionId, draft.marks) {
+                                        haptics.play(HapticCue.Success)
+                                        draft.marks = persistentMapOf()
+                                        draft.submissionId = Uuid.random().toString()
+                                    }
                                 }
                             },
-                            enabled = !state.streakBusy && state.streakError == null && allMarked,
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White)
                         ) { Text("Сохранить отметки") }
@@ -230,7 +273,8 @@ internal fun HomeworkStreaksScreen(
             GlassBackButton(
                 "К группе", onBack,
                 Modifier.align(Alignment.TopStart).padding(
-                    start = (if (compact) 16.dp else 24.dp) + 18.dp,
+                    // Full-screen headers span the screen; only compact headers are inset by 16.dp.
+                    start = (if (compact) 16.dp else 0.dp) + 18.dp,
                     top = if (compact) 16.dp else 32.dp
                 )
             )
@@ -248,5 +292,53 @@ internal fun HomeworkStreaksScreen(
             onSave = { value -> onSetStreak(student.userId, value) },
             error = state.streakError
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeworkInstructionsTooltip() {
+    val colors = LocalAppColors.current
+    val tooltipState = rememberTooltipState(isPersistent = true)
+    val scope = rememberCoroutineScope()
+    val shape = RoundedCornerShape(16.dp)
+
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Below),
+        state = tooltipState,
+        onDismissRequest = { tooltipState.dismiss() },
+        tooltip = {
+            PlainTooltip(
+                modifier = Modifier.border(1.dp,
+                    if (colors.isDark) colors.cardBorder else Color.White.copy(alpha = 0.85f), shape),
+                maxWidth = 280.dp,
+                shape = shape,
+                containerColor = if (colors.isDark) colors.dialogSurface else Color.White.copy(alpha = 0.94f),
+                contentColor = colors.primaryText,
+                shadowElevation = 8.dp
+            ) {
+                Text(
+                    "Выбери «Сделал» или «Не сделал» для каждого ученика, чтобы сохранить отметки и обновить стрик",
+                    modifier = Modifier.padding(4.dp),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        }
+    ) {
+        IconButton(
+            onClick = {
+                if (tooltipState.isVisible) tooltipState.dismiss()
+                else scope.launch { tooltipState.show() }
+            },
+            modifier = Modifier.size(32.dp)
+        ) {
+            Icon(
+                Icons.Outlined.Info,
+                contentDescription = "Как сохранить отметки и обновить стрик",
+                modifier = Modifier.size(20.dp),
+                tint = Color(0xFF94A3B8)
+            )
+        }
     }
 }

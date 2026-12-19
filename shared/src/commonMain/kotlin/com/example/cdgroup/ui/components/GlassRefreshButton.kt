@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -58,14 +59,14 @@ internal fun GlassRefreshButton(
         else -> RefreshState.Idle
     }
     val background by animateColorAsState(
-        targetValue = if (state == RefreshState.Success) Color(0xFFDCFCE7) else Color.White.copy(alpha = 0.78f),
+        targetValue = if (state == RefreshState.Success) LocalAppColors.current.successFill else LocalAppColors.current.cardSurface.copy(alpha = 0.78f),
         animationSpec = tween(220),
         label = "Refresh background"
     )
 
     IconButton(
         onClick = { onRefresh { showSuccess = true } },
-        modifier = modifier.size(40.dp).border(1.dp, Color.White, CircleShape).semantics {
+        modifier = modifier.size(40.dp).border(1.dp, LocalAppColors.current.cardBorder, CircleShape).semantics {
             contentDescription = label
             when (state) {
                 RefreshState.Idle -> Unit
@@ -93,7 +94,7 @@ internal fun GlassRefreshButton(
             when (target) {
                 RefreshState.Idle -> Icon(painterResource(Res.drawable.ic_refresh), null, iconSize, tint = GlassInk)
                 RefreshState.Loading -> CircularProgressIndicator(iconSize, color = GlassInk, strokeWidth = 2.dp)
-                RefreshState.Success -> Icon(Icons.Rounded.Check, null, iconSize, tint = Color(0xFF166534))
+                RefreshState.Success -> Icon(Icons.Rounded.Check, null, iconSize, tint = LocalAppColors.current.successText)
             }
         }
     }

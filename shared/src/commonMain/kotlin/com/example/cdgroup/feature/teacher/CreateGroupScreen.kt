@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -61,6 +64,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.feature.common.GroupRules
+import com.example.cdgroup.feature.common.GroupCurrency
+import com.example.cdgroup.feature.group.GroupCurrencyEditor
+import com.example.cdgroup.ui.navigation.ScreenHost
 import com.example.cdgroup.feature.common.UsernameRules
 import com.example.cdgroup.feature.group.GroupBadgeColor
 import com.example.cdgroup.platform.BackHandler
@@ -72,7 +78,9 @@ import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.PlatformTextField
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun CreateGroupScreen(
     invitees: String,
@@ -81,8 +89,11 @@ internal fun CreateGroupScreen(
     error: String?,
     onInviteesChange: (String) -> Unit,
     onBack: () -> Unit,
-    onCreate: (name: String, description: String, badgeColor: String, cover: Photo?, avatar: Photo?) -> Unit
+    onCreate: (name: String, description: String, badgeColor: String, cover: Photo?, avatar: Photo?, emoji: String, currencyName: String) -> Unit
 ) {
+    var currencyStep by rememberSaveable { mutableStateOf(false) }
+    var emoji by rememberSaveable { mutableStateOf(GroupCurrency.defaultEmoji) }
+    var currencyName by rememberSaveable { mutableStateOf(GroupCurrency.defaultName) }
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
     var badgeKey by rememberSaveable { mutableStateOf(GroupBadgeColor.Mint.key) }
@@ -91,28 +102,164 @@ internal fun CreateGroupScreen(
     var cover by remember { mutableStateOf<Photo?>(null) }
     var avatar by remember { mutableStateOf<Photo?>(null) }
     val fieldShape = RoundedCornerShape(16.dp)
+    val colors = LocalAppColors.current
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = GlassAccent,
+        focusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.14f) else GlassAccent,
         focusedLabelColor = GlassAccent,
         cursorColor = GlassAccent,
-        focusedContainerColor = Color.White.copy(alpha = 0.62f),
-        unfocusedContainerColor = Color.White.copy(alpha = 0.42f),
-        unfocusedBorderColor = Color(0xFF8190A8),
+        focusedContainerColor = Color.White.copy(alpha = if (colors.isDark) 0.07f else 0.62f),
+        unfocusedContainerColor = Color.White.copy(alpha = if (colors.isDark) 0.07f else 0.42f),
+        unfocusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.14f) else Color(0xFF8190A8),
+        focusedPlaceholderColor = colors.secondaryText,
+        unfocusedPlaceholderColor = colors.secondaryText,
         unfocusedLabelColor = GlassMuted,
         focusedTextColor = GlassInk,
         unfocusedTextColor = GlassInk
     )
 
-    BackHandler { if (!creating) onBack() }
+    val goBack = { if (!creating) { if (currencyStep) currencyStep = false else onBack() } }
+    BackHandler { goBack() }
+    ScreenHost(target = currencyStep, screenKey = { it }, isBack = { from, to -> from && !to }) { secondStep ->
+        if (secondStep) {
+            GroupCurrencyStep(
+                emoji = emoji, currencyName = currencyName,
+                onEmojiChange = { emoji = it }, onNameChange = { currencyName = it },
+                creating = creating, error = error, onBack = goBack,
+                onCreate = { onCreate(name, description, badgeKey, cover, avatar, emoji, currencyName.trim()) }
+            )
+        } else {
+            BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                val scrollState = rememberScrollState()
+                FixedBackButtonLayout(
+                    label = "Назад к списку групп",
+                    onBack = onBack,
+                    scrollState = scrollState,
+                    modifier = Modifier.fillMaxSize(),
+                    bordered = true,
+                    enabled = !creating
+                ) { backButtonAnchor ->
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(scrollState)
+                            .heightIn(min = maxHeight).padding(horizontal = 18.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(Modifier.widthIn(max = 520.dp).fillMaxWidth().glassCard(28.dp, opacity = 0.68f)) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(24.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Column(Modifier.padding(start = 44.dp, bottom = 4.dp)) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text("Новая группа", color = GlassInk, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("Шаг 1 из 2", modifier = Modifier.align(Alignment.CenterVertically), color = GlassAccent, fontSize = 12.sp)
+                                    }
+                                    Text("Заполните данные для учеников", color = GlassMuted, fontSize = 14.sp)
+                                }
+                                GroupAppearancePreview(
+                                    name = name,
+                                    badge = badge,
+                                    cover = cover,
+                                    avatar = avatar,
+                                    enabled = !creating,
+                                    onPreset = { badgeKey = it.key; cover = null },
+                                    onCover = { if (!creating) cover = it },
+                                    onAvatar = { if (!creating) avatar = it }
+                                )
+                                PlatformTextField(
+                                    name, { name = it.take(GroupRules.nameMaxLength) }, "Название группы",
+                                    modifier = Modifier.fillMaxWidth(), enabled = !creating,
+                                    placeholder = "Основы Kotlin", maxLength = GroupRules.nameMaxLength,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                                ) {
+                                    OutlinedTextField(
+                                        name, { name = it.take(GroupRules.nameMaxLength) }, enabled = !creating, singleLine = true,
+                                        label = { Text("Название группы") },
+                                        placeholder = { Text("Основы Kotlin", color = GlassMuted) },
+                                        shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                PlatformTextField(
+                                    description, { description = it.take(GroupRules.descriptionMaxLength) }, "О группе (необязательно)",
+                                    modifier = Modifier.fillMaxWidth(), enabled = !creating,
+                                    singleLine = false, minLines = 2, maxLength = GroupRules.descriptionMaxLength,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+                                ) {
+                                    OutlinedTextField(
+                                        description, { description = it.take(GroupRules.descriptionMaxLength) }, enabled = !creating,
+                                        label = { Text("О группе (необязательно)") },
+                                        minLines = 2, maxLines = 3,
+                                        shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (showInvitations) {
+                                    PlatformTextField(
+                                        invitees, onInviteesChange, "Пригласить учеников (необязательно)",
+                                        modifier = Modifier.fillMaxWidth(), enabled = !creating,
+                                        placeholder = "@anna, @max", singleLine = false, minLines = 2,
+                                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                                        isError = invalidUsername,
+                                        supportingText = if (invalidUsername) UsernameRules.validationMessage else null
+                                    ) {
+                                        OutlinedTextField(
+                                            invitees, onInviteesChange, enabled = !creating, isError = invalidUsername,
+                                            label = { Text("Пригласить учеников (необязательно)") },
+                                            placeholder = { Text("@anna, @max") },
+                                            supportingText = if (invalidUsername) {
+                                                { Text(UsernameRules.validationMessage) }
+                                            } else null,
+                                            maxLines = 3, shape = fieldShape, colors = fieldColors,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                } else {
+                                    TextButton(onClick = { showInvitations = true }, enabled = !creating) {
+                                        Text("Пригласить учеников", color = GlassAccent)
+                                    }
+                                }
+                                if (error != null) Text(error, color = Color(0xFFB3261E), fontSize = 14.sp)
+                                Button(
+                                    onClick = { currencyStep = true },
+                                    enabled = name.isNotBlank() && !invalidUsername && !creating,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                                    shape = fieldShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = GlassAccent, contentColor = Color.White,
+                                        disabledContainerColor = if (LocalAppColors.current.isDark) Color.White.copy(alpha = 0.08f) else Color(0xFFD0D9EE),
+                                        disabledContentColor = if (LocalAppColors.current.isDark) Color(0xFF64748B) else GlassMuted
+                                    )
+                                ) {
+                                    Text(
+                                        "Далее",
+                                        fontSize = 16.sp, fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.align(Alignment.TopStart).padding(12.dp).then(backButtonAnchor).size(48.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupCurrencyStep(
+    emoji: String,
+    currencyName: String,
+    onEmojiChange: (String) -> Unit,
+    onNameChange: (String) -> Unit,
+    creating: Boolean,
+    error: String?,
+    onBack: () -> Unit,
+    onCreate: () -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         val scrollState = rememberScrollState()
         FixedBackButtonLayout(
-            label = "Назад к списку групп",
-            onBack = onBack,
-            scrollState = scrollState,
-            modifier = Modifier.fillMaxSize(),
-            bordered = true,
-            enabled = !creating
+            label = "Назад", onBack = onBack, scrollState = scrollState,
+            modifier = Modifier.fillMaxSize(), bordered = true, enabled = !creating
         ) { backButtonAnchor ->
             Column(
                 Modifier.fillMaxSize().verticalScroll(scrollState)
@@ -121,90 +268,25 @@ internal fun CreateGroupScreen(
                 verticalArrangement = Arrangement.Center
             ) {
                 Box(Modifier.widthIn(max = 520.dp).fillMaxWidth().glassCard(28.dp, opacity = 0.68f)) {
-                    Column(
-                        Modifier.fillMaxWidth().padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Column(Modifier.padding(start = 44.dp, bottom = 4.dp)) {
-                            Text("Новая группа", color = GlassInk, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
-                            Text("Заполните данные для учеников", color = GlassMuted, fontSize = 14.sp)
+                    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        Column(Modifier.padding(start = 44.dp)) {
+                            Text("Валюта группы", color = GlassInk, fontSize = 27.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Шаг 2 из 2", color = GlassAccent, fontSize = 12.sp)
                         }
-                        GroupAppearancePreview(
-                            name = name,
-                            badge = badge,
-                            cover = cover,
-                            avatar = avatar,
-                            enabled = !creating,
-                            onPreset = { badgeKey = it.key; cover = null },
-                            onCover = { if (!creating) cover = it },
-                            onAvatar = { if (!creating) avatar = it }
-                        )
-                        PlatformTextField(
-                            name, { name = it.take(GroupRules.nameMaxLength) }, "Название группы",
-                            modifier = Modifier.fillMaxWidth(), enabled = !creating,
-                            placeholder = "Основы Kotlin", maxLength = GroupRules.nameMaxLength,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-                        ) {
-                            OutlinedTextField(
-                                name, { name = it.take(GroupRules.nameMaxLength) }, enabled = !creating, singleLine = true,
-                                label = { Text("Название группы") },
-                                placeholder = { Text("Основы Kotlin", color = GlassMuted) },
-                                shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        PlatformTextField(
-                            description, { description = it.take(GroupRules.descriptionMaxLength) }, "О группе (необязательно)",
-                            modifier = Modifier.fillMaxWidth(), enabled = !creating,
-                            singleLine = false, minLines = 2, maxLength = GroupRules.descriptionMaxLength,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
-                        ) {
-                            OutlinedTextField(
-                                description, { description = it.take(GroupRules.descriptionMaxLength) }, enabled = !creating,
-                                label = { Text("О группе (необязательно)") },
-                                minLines = 2, maxLines = 3,
-                                shape = fieldShape, colors = fieldColors, modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                        if (showInvitations) {
-                            PlatformTextField(
-                                invitees, onInviteesChange, "Пригласить учеников (необязательно)",
-                                modifier = Modifier.fillMaxWidth(), enabled = !creating,
-                                placeholder = "@anna, @max", singleLine = false, minLines = 2,
-                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                                isError = invalidUsername,
-                                supportingText = if (invalidUsername) UsernameRules.validationMessage else null
-                            ) {
-                                OutlinedTextField(
-                                    invitees, onInviteesChange, enabled = !creating, isError = invalidUsername,
-                                    label = { Text("Пригласить учеников (необязательно)") },
-                                    placeholder = { Text("@anna, @max") },
-                                    supportingText = if (invalidUsername) {
-                                        { Text(UsernameRules.validationMessage) }
-                                    } else null,
-                                    maxLines = 3, shape = fieldShape, colors = fieldColors,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        } else {
-                            TextButton(onClick = { showInvitations = true }, enabled = !creating) {
-                                Text("Пригласить учеников", color = GlassAccent)
-                            }
-                        }
+                        GroupCurrencyEditor(emoji, currencyName, onEmojiChange, onNameChange, enabled = !creating)
                         if (error != null) Text(error, color = Color(0xFFB3261E), fontSize = 14.sp)
-                        Button(
-                            onClick = { onCreate(name, description, badgeKey, cover, avatar) },
-                            enabled = name.isNotBlank() && !invalidUsername && !creating,
+                        val shape = RoundedCornerShape(16.dp)
+                        RoundedButton(
+                            onClick = onCreate,
+                            enabled = !creating && GroupCurrency.isValid(emoji, currencyName),
                             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                            shape = fieldShape,
+                            shape = shape,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = GlassAccent, contentColor = Color.White,
                                 disabledContainerColor = Color(0xFFD0D9EE), disabledContentColor = GlassMuted
                             )
                         ) {
-                            Text(
-                                if (creating) "Создаём…" else "Создать группу",
-                                fontSize = 16.sp, fontWeight = FontWeight.Bold
-                            )
+                            Text(if (creating) "Создаём…" else "Создать группу", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                     Spacer(Modifier.align(Alignment.TopStart).padding(12.dp).then(backButtonAnchor).size(48.dp))
@@ -213,7 +295,6 @@ internal fun CreateGroupScreen(
         }
     }
 }
-
 
 @Composable
 private fun GroupAppearancePreview(

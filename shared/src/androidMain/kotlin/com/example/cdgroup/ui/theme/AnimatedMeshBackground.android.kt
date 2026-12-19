@@ -21,6 +21,7 @@ import kotlin.math.sin
 
 @Composable
 internal actual fun AnimatedMeshBackground(modifier: Modifier) {
+    val colors = LocalAppColors.current
     val transition = rememberInfiniteTransition(label = "Пятна фона")
     val phase = transition.animateFloat(
         initialValue = 0f,
@@ -32,8 +33,8 @@ internal actual fun AnimatedMeshBackground(modifier: Modifier) {
     Box(
         modifier.graphicsLayer().drawWithCache {
             val radius = (size.minDimension * 0.44f).coerceIn(1f, 480.dp.toPx())
-            val blue = lightSpot(Color(0xFFBAE6FD), 0.36f, radius)
-            val mint = lightSpot(Color(0xFFD1FAE5), 0.32f, radius)
+            val blue = lightSpot(if (colors.isDark) Color(0xFF1E3A8A) else Color(0xFFBAE6FD), if (colors.isDark) 0.28f else 0.36f, radius)
+            val mint = lightSpot(if (colors.isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5), if (colors.isDark) 0.22f else 0.32f, radius)
             val blueCenter = Offset(size.width * 0.28f, size.height * 0.28f)
             val mintCenter = Offset(size.width * 0.74f, size.height * 0.74f)
             val driftX = radius * 0.18f
@@ -43,7 +44,7 @@ internal actual fun AnimatedMeshBackground(modifier: Modifier) {
                 val angle = phase.value
                 val dx = driftX * cos(angle)
                 val dy = driftY * sin(angle)
-                drawRect(Color(0xFFF6F8FC))
+                drawRect(colors.backgroundBase)
 
                 translate(blueCenter.x + dx, blueCenter.y + dy) {
                     drawCircle(blue, radius, center = Offset.Zero)

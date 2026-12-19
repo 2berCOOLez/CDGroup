@@ -8,6 +8,11 @@ fun quoted(value: String) = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"
 val emailConfirmationHost = providers.gradleProperty("emailConfirmationHost").orNull.orEmpty()
 val releaseUseExistingDebugKey = providers.gradleProperty("releaseUseExistingDebugKey")
     .map(String::toBoolean).getOrElse(false)
+val releaseSigning = listOf("KEYSTORE", "STORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+    .map { providers.environmentVariable("CDGROUP_ANDROID_$it").orNull }
+require(releaseSigning.all { it.isNullOrBlank() } || releaseSigning.none { it.isNullOrBlank() }) {
+    "Set all CDGROUP_ANDROID signing variables together."
+}
 
 android {
     namespace = "com.example.cdgroup"
@@ -17,20 +22,27 @@ android {
         applicationId = "com.example.cdgroup"
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.1"
+        versionCode = 3
+        versionName = "2.2"
         buildConfigField("String", "EMAIL_CONFIRMATION_HOST", quoted(emailConfirmationHost))
         manifestPlaceholders["emailConfirmationHost"] = emailConfirmationHost.ifEmpty { "cdgroup.invalid" }
+    }
+
+    val releaseKey = releaseSigning.first()?.takeIf { it.isNotBlank() }?.let { keystore ->
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = releaseSigning[1]
+            keyAlias = releaseSigning[2]
+            keyPassword = releaseSigning[3]
+        }
     }
 
     buildTypes {
         release {
             isDebuggable = false
-            // Debug signing requires an explicit build option.
-            if (releaseUseExistingDebugKey) signingConfig = signingConfigs.getByName("debug")
-            optimization {
-                enable = false
-            }
+            signingConfig = releaseKey ?: signingConfigs.findByName("debug").takeIf { releaseUseExistingDebugKey }
+            isMinifyEnabled = true
+            isShrinkResources = true
         }
     }
     compileOptions {
@@ -49,8 +61,6 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
-    implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     debugImplementation(libs.androidx.compose.ui.tooling)

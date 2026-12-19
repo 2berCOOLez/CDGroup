@@ -20,13 +20,13 @@ Keep your classes organized in dedicated groups. Each group has its own name, de
 
 ### Homework and archives
 
-See the latest homework for your groups in one place and mark assignments as done or not done. Previous assignments stay in a dated archive, so you can return to them later.
+See the latest homework for your groups in one place and mark assignments as done or not done. Each group keeps its current assignment and the three most recent previous assignments. Older assignments and their completion marks are removed automatically.
 
-Teachers can publish homework from a group's page and browse its assignment history.
+Teachers can publish homework from a group's page and expand “Предыдущие задания” in the same glass card to see the three previous assignments, newest first.
 
 ### Buns and rankings
 
-Buns are the app's reward points. Teachers can add or deduct them for individual students, and students can follow their balance and position in the group ranking.
+Each group can use its own reward currency, with a custom emoji and name selected on the second step of group creation. Teachers can edit the currency and adjust students' balances. The bank shows the group's chosen emoji for teachers and students. Existing groups keep 🍩 Плюшки.
 
 ### Homework streaks
 

@@ -1,16 +1,5 @@
 package com.example.cdgroup.feature.profile
 
-import com.example.cdgroup.feature.common.isValidUsername
-import com.example.cdgroup.feature.common.normalizeUsername
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterExitState
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,8 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,65 +16,51 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.feature.common.FullscreenPhotoViewer
 import com.example.cdgroup.platform.BackHandler
-import com.example.cdgroup.resources.Res
-import com.example.cdgroup.resources.ic_close
-import com.example.cdgroup.resources.ic_envelope
-import com.example.cdgroup.resources.ic_keyboard_arrow_right
-import com.example.cdgroup.resources.ic_search
 import com.example.cdgroup.ui.components.GlassAccent
 import com.example.cdgroup.ui.components.FixedBackButtonLayout
-import com.example.cdgroup.ui.components.GlassIconButton
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.RoleBadge
 import com.example.cdgroup.ui.components.glassCard
-import com.example.cdgroup.ui.components.PlatformTextField
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.painterResource
 
 @Composable
 fun PublicProfileScreen(
-    userId: String?,
+    userId: String,
     groupId: String?,
-    onFindProfile: suspend (userId: String?, username: String?) -> PublicProfile?,
+    onFindProfile: suspend (userId: String) -> PublicProfile?,
     onLoadStudentStats: suspend (groupId: String, userId: String) -> StudentProfileStats?,
-    onBack: () -> Unit,
-    onInvite: (suspend (String) -> String?)? = null
+    onBack: () -> Unit
 ) {
-    var input by remember { mutableStateOf("") }
-    var submittedUsername by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    var result by remember { mutableStateOf<PublicProfile?>(null) }
-    var showResultProfile by remember { mutableStateOf(false) }
-    var stats by remember { mutableStateOf<StudentProfileStats?>(null) }
-    var loading by remember { mutableStateOf(userId != null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(userId, submittedUsername, attempt) {
-        if (userId == null && submittedUsername == null) return@LaunchedEffect
+    var result by remember(userId) { mutableStateOf<PublicProfile?>(null) }
+    var stats by remember(userId, groupId) { mutableStateOf<StudentProfileStats?>(null) }
+    var loading by remember(userId) { mutableStateOf(true) }
+    var message by remember(userId) { mutableStateOf<String?>(null) }
+    LaunchedEffect(userId, groupId, attempt) {
         loading = true
         result = null
+        stats = null
         message = null
         try {
-            result = onFindProfile(userId, submittedUsername)
-            if (result == null) message = if (userId == null) "Пользователь не найден" else "Профиль не найден"
+            result = onFindProfile(userId)
+            if (result == null) message = "Профиль не найден"
+            if (groupId != null && result?.isTeacher == false) {
+                stats = onLoadStudentStats(groupId, userId)
+            }
         } catch (cause: CancellationException) {
             throw cause
         } catch (_: Exception) {
@@ -96,92 +69,8 @@ fun PublicProfileScreen(
             loading = false
         }
     }
-    LaunchedEffect(groupId, userId, result) {
-        stats = null
-        if (groupId != null && userId != null && result?.isTeacher == false) {
-            try {
-                stats = onLoadStudentStats(groupId, userId)
-            } catch (cause: CancellationException) {
-                throw cause
-            } catch (_: Exception) {
-                message = "Не удалось загрузить показатели ученика"
-            }
-        }
-    }
-
-    if (userId != null || showResultProfile) {
-        val goBack = { if (userId == null) showResultProfile = false else onBack() }
-        BackHandler(onBack = goBack)
-        PublicProfilePage(result, stats, loading, message, goBack, onRetry = { attempt++ })
-        return
-    }
-
-    val visibility = remember { MutableTransitionState(false).apply { targetState = true } }
-    val close = { visibility.targetState = false }
-    LaunchedEffect(visibility.isIdle, visibility.currentState, visibility.targetState) {
-        if (visibility.isIdle && !visibility.currentState && !visibility.targetState) onBack()
-    }
-    BackHandler(onBack = close)
-    AnimatedVisibility(
-        visibleState = visibility, modifier = Modifier.fillMaxSize(),
-        enter = EnterTransition.None, exit = ExitTransition.None
-    ) {
-        val sheetOffset = transition.animateFloat(
-            transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 220) },
-            label = "Search sheet offset"
-        ) { if (it == EnterExitState.Visible) 0f else 1f }
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-            Box(
-                Modifier.matchParentSize()
-                    .animateEnterExit(enter = fadeIn(tween(240)), exit = fadeOut(tween(180)))
-                    .background(Color(0x40172640)).clearAndSetSemantics { }
-                    .clickable(interactionSource = null, indication = null, onClick = close)
-            )
-            val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-            Surface(
-                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(0.82f)
-                    .graphicsLayer { translationY = sheetOffset.value * size.height }
-                    .border(1.dp, Color.White, shape)
-                    .semantics { paneTitle = "Найти человека" },
-                shape = shape,
-                color = Color(0xFFF8FAFC),
-                contentColor = GlassInk
-            ) {
-                val focusManager = LocalFocusManager.current
-                val username = remember(input) { normalizeUsername(input) }
-                val validUsername = remember(username) { isValidUsername(username) }
-                val canSearch = !loading && validUsername
-                val submit = {
-                    if (canSearch) {
-                        focusManager.clearFocus()
-                        submittedUsername = username
-                        attempt++
-                    }
-                }
-                PeopleSearchContent(
-                    input = input,
-                    onInput = {
-                        input = it
-                        submittedUsername = null
-                        result = null
-                        message = null
-                        loading = false
-                    },
-                    canSearch = canSearch,
-                    onSearch = submit,
-                    onClose = {
-                        focusManager.clearFocus()
-                        close()
-                    },
-                    loading = loading,
-                    result = result,
-                    message = message,
-                    onResult = { showResultProfile = true },
-                    onInvite = onInvite
-                )
-            }
-        }
-    }
+    BackHandler(onBack = onBack)
+    PublicProfilePage(result, stats, loading, message, onBack, onRetry = { attempt++ })
 }
 
 @Composable
@@ -287,185 +176,6 @@ private fun PublicProfilePage(
     }
     if (showPhoto && avatar != null) {
         FullscreenPhotoViewer(avatar, onDismiss = { showPhoto = false })
-    }
-}
-
-@Composable
-private fun PeopleSearchContent(
-    input: String,
-    onInput: (String) -> Unit,
-    canSearch: Boolean,
-    onSearch: () -> Unit,
-    onClose: () -> Unit,
-    loading: Boolean,
-    result: PublicProfile?,
-    message: String?,
-    onResult: () -> Unit,
-    onInvite: (suspend (String) -> String?)?
-) {
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding()
-            .padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            Modifier.align(Alignment.CenterHorizontally).padding(top = 10.dp)
-                .size(40.dp, 4.dp).background(GlassMuted.copy(alpha = 0.35f), CircleShape)
-        )
-        Row(
-            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Найти человека", Modifier.weight(1f), color = GlassInk,
-                fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold)
-            GlassIconButton(Res.drawable.ic_close, "Закрыть поиск", onClose)
-        }
-        Row(
-            Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PlatformTextField(
-                value = input, onValueChange = onInput, label = "Поиск по юзернейму",
-                modifier = Modifier.weight(1f), placeholder = "Введите @юзернейм…",
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-                showLabel = false, onSubmit = onSearch
-            ) {
-                OutlinedTextField(
-                    value = input, onValueChange = onInput, singleLine = true,
-                    modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-                    placeholder = { Text("Введите @юзернейм…", fontSize = 14.sp) },
-                    leadingIcon = { Icon(painterResource(Res.drawable.ic_search), null, Modifier.size(20.dp), tint = GlassMuted) },
-                    trailingIcon = if (input.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { onInput("") }) {
-                                Icon(painterResource(Res.drawable.ic_close), "Очистить поиск", Modifier.size(18.dp), tint = GlassMuted)
-                            }
-                        }
-                    } else null,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { onSearch() }),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color.White, unfocusedContainerColor = Color.White.copy(alpha = 0.84f),
-                        focusedTextColor = GlassInk, unfocusedTextColor = GlassInk, unfocusedPlaceholderColor = GlassMuted,
-                        focusedPlaceholderColor = GlassMuted, focusedBorderColor = GlassAccent,
-                        unfocusedBorderColor = GlassMuted.copy(alpha = 0.28f), cursorColor = GlassAccent
-                    )
-                )
-            }
-            Button(
-                onClick = onSearch, enabled = canSearch,
-                modifier = Modifier.heightIn(min = 52.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = GlassAccent,
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF52669E),
-                    disabledContentColor = Color.White
-                )
-            ) { Text("Найти", fontWeight = FontWeight.SemiBold) }
-        }
-
-        Column(
-            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            when {
-                loading -> CircularProgressIndicator(color = GlassAccent)
-                result != null -> key(result.profile.username) {
-                    InvitableSearchResult(result, onResult, onInvite?.takeUnless { result.isTeacher })
-                }
-                else -> {
-                    Icon(painterResource(Res.drawable.ic_search), null, Modifier.size(36.dp),
-                        tint = GlassMuted.copy(alpha = 0.42f))
-                    Text(
-                        message ?: "Начните вводить @юзернейм, чтобы найти ученика или учителя",
-                        Modifier.padding(start = 18.dp, end = 18.dp, top = 10.dp),
-                        color = GlassMuted, textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InvitableSearchResult(
-    result: PublicProfile,
-    onClick: () -> Unit,
-    onInvite: (suspend (String) -> String?)?
-) {
-    val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf(false) }
-    var sent by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    ProfileSearchResult(
-        result = result,
-        onClick = onClick,
-        sending = sending,
-        sent = sent,
-        error = error,
-        onInvite = onInvite?.let { invite ->
-            {
-                sending = true
-                error = null
-                scope.launch {
-                    try {
-                        error = invite(result.profile.username)
-                        sent = error == null
-                    } finally {
-                        sending = false
-                    }
-                }
-            }
-        }
-    )
-}
-
-@Composable
-private fun ProfileSearchResult(
-    result: PublicProfile,
-    onClick: () -> Unit,
-    sending: Boolean,
-    sent: Boolean,
-    error: String?,
-    onInvite: (() -> Unit)?
-) {
-    val profile = result.profile
-    val bitmap = remember(profile.avatar) {
-        profile.avatar?.decode()
-    }
-    Box(Modifier.fillMaxWidth().glassCard(20.dp, opacity = 0.72f).clickable(onClick = onClick)) {
-        Row(
-            Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(Color(0xFFE9EEFF)), contentAlignment = Alignment.Center) {
-                if (bitmap != null) Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Text(profile.fullName.take(1).uppercase(), color = GlassAccent, fontWeight = FontWeight.Bold)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(profile.fullName, color = GlassInk, fontWeight = FontWeight.SemiBold)
-                Text("@${profile.username}", color = GlassMuted, fontSize = 13.sp)
-                Box(Modifier.padding(top = 4.dp)) {
-                    RoleBadge(result.isTeacher)
-                }
-                if (sent) Text("Приглашение отправлено", color = Color(0xFF08772D), fontSize = 12.sp)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-            }
-            if (onInvite != null) {
-                IconButton(
-                    onClick = onInvite,
-                    enabled = !sending && !sent
-                ) {
-                    if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(painterResource(Res.drawable.ic_envelope), contentDescription = "Отправить приглашение",
-                        tint = if (sent) GlassMuted else GlassAccent)
-                }
-            } else {
-                Icon(painterResource(Res.drawable.ic_keyboard_arrow_right), null, Modifier.size(24.dp), tint = GlassAccent)
-            }
-        }
     }
 }
 

@@ -17,6 +17,11 @@ node_modules/
 .vscode/
 .codex/
 .agents/
+.local/
+.temp/
+__pycache__/
+.venv/
+*.py[cod]
 
 # Machine-specific configuration and credentials
 local.properties
@@ -39,7 +44,7 @@ google-services.json
 *.pem
 *.key
 
-# Generated assets, logs and temporary files
+# Generated artifacts
 /generated_images/
 *.apk
 *.aab
@@ -62,3 +67,12 @@ Thumbs.db
 Desktop.ini
 
 /discord-bot/
+/docs/
+/deploy/*
+!/deploy/telegram/
+/deploy/telegram/*
+!/deploy/telegram/bot.py
+/supabase/
+/tests/
+**/src/test/
+**/src/*Test/

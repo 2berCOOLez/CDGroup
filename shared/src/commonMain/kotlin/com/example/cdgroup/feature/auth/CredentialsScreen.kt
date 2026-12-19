@@ -23,10 +23,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -41,6 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +59,7 @@ import com.example.cdgroup.ui.components.FixedBackButtonLayout
 import com.example.cdgroup.ui.components.GlassInk as Ink
 import com.example.cdgroup.ui.components.GlassMuted as Muted
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 
 private val FieldError = Color(0xFFA4262C)
 private val FieldBorder = Color(0xFF7D8CA8)
@@ -65,31 +67,34 @@ private val ControlShape = RoundedCornerShape(16.dp)
 
 @Composable
 internal fun RoleSelectionScreen(onBack: () -> Unit, onRoleSelected: (UserRole) -> Unit) {
+    val colors = LocalAppColors.current
+    val roleBorder = if (colors.isDark) Color.White.copy(alpha = 0.14f) else FieldBorder
+    val roleFill = Color.White.copy(alpha = if (colors.isDark) 0.08f else 0.54f)
     BackHandler(onBack = onBack)
     AuthGlassPanel(backLabel = "Назад ко входу", onBack = onBack) {
         Brand()
         Spacer(Modifier.height(12.dp))
         Text("Выберите роль", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(24.dp))
-        OutlinedButton(
+        RoundedButton(
             onClick = { onRoleSelected(UserRole.STUDENT) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = ControlShape,
-            border = BorderStroke(1.dp, FieldBorder),
+            border = BorderStroke(1.dp, roleBorder),
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = Color.White.copy(alpha = 0.54f), contentColor = Ink
+                containerColor = roleFill, contentColor = Ink
             )
         ) {
             Text("Я ученик", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(10.dp))
-        OutlinedButton(
+        RoundedButton(
             onClick = { onRoleSelected(UserRole.TEACHER) },
             modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
             shape = ControlShape,
-            border = BorderStroke(1.dp, FieldBorder),
+            border = BorderStroke(1.dp, roleBorder),
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = Color.White.copy(alpha = 0.54f), contentColor = Ink
+                containerColor = roleFill, contentColor = Ink
             )
         ) {
             Text("Я учитель", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -106,7 +111,9 @@ internal fun CredentialsScreen(
     onPasswordChange: (String) -> Unit,
     onConfirmPasswordChange: (String) -> Unit,
     onForgotPassword: () -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    onConsentChange: (Boolean) -> Unit,
+    onAge14Change: (Boolean) -> Unit
 ) {
     if (onBack != null) BackHandler(onBack = onBack)
     val notice = state.notice
@@ -157,6 +164,7 @@ internal fun CredentialsScreen(
                     isError = state.confirmPassword.isNotEmpty() && state.password != state.confirmPassword
                 )
             }
+            if (state.isRegistration) ConsentControls(state, onConsentChange, onAge14Change)
             if (state.error != null) AuthError(state.error)
             Spacer(Modifier.height(18.dp))
             AuthButton(
@@ -214,7 +222,12 @@ private fun EmailConfirmation(notice: String, onSignIn: () -> Unit) {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMailServices = false }) { Text("Закрыть") }
+                RoundedButton(
+                    onClick = { showMailServices = false },
+                    shape = ButtonDefaults.textShape,
+                    colors = ButtonDefaults.textButtonColors(),
+                    contentPadding = ButtonDefaults.TextButtonContentPadding
+                ) { Text("Закрыть") }
             }
         )
     }
@@ -239,7 +252,7 @@ internal fun AuthError(message: String) {
 
 @Composable
 internal fun AuthButton(label: String, onClick: () -> Unit, loading: Boolean = false) {
-    Button(
+    RoundedButton(
         onClick = onClick,
         enabled = !loading,
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
@@ -297,10 +310,12 @@ private fun ComposeCredentialsField(
 ) {
     var focused by remember { mutableStateOf(false) }
     WebSubmitOnEnter(focused, onSubmit)
+    val colors = LocalAppColors.current
+    val fieldBackground = Color.White.copy(alpha = 0.07f)
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        placeholder = { Text(label) },
         textStyle = TextStyle(fontSize = 16.sp),
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Go),
@@ -312,18 +327,22 @@ private fun ComposeCredentialsField(
         },
         isError = isError,
         supportingText = if (isError) ({ Text("Пароли не совпадают") }) else null,
-        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
+            .semantics { contentDescription = label },
         shape = ControlShape,
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = Ink,
             unfocusedTextColor = Ink,
             errorTextColor = Ink,
-            focusedContainerColor = Color.White.copy(alpha = 0.74f),
-            unfocusedContainerColor = Color.White.copy(alpha = 0.48f),
-            errorContainerColor = Color.White.copy(alpha = 0.58f),
+            focusedContainerColor = if (colors.isDark) fieldBackground else Color.White.copy(alpha = 0.74f),
+            unfocusedContainerColor = if (colors.isDark) fieldBackground else Color.White.copy(alpha = 0.48f),
+            errorContainerColor = if (colors.isDark) fieldBackground else Color.White.copy(alpha = 0.58f),
             cursorColor = Accent,
             focusedBorderColor = Accent,
-            unfocusedBorderColor = FieldBorder,
+            unfocusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.14f) else FieldBorder,
+            focusedPlaceholderColor = colors.secondaryText,
+            unfocusedPlaceholderColor = colors.secondaryText,
+            errorPlaceholderColor = colors.secondaryText,
             focusedLabelColor = Accent,
             unfocusedLabelColor = Muted,
             errorBorderColor = FieldError,
@@ -338,6 +357,7 @@ private fun ComposeCredentialsField(
 internal fun AuthGlassPanel(
     backLabel: String,
     onBack: (() -> Unit)?,
+    maxWidth: androidx.compose.ui.unit.Dp = 420.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -356,7 +376,7 @@ internal fun AuthGlassPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Box(Modifier.widthIn(max = 420.dp).fillMaxWidth().glassCard(30.dp, opacity = 0.65f)) {
+                Box(Modifier.widthIn(max = maxWidth).fillMaxWidth().glassCard(30.dp, opacity = 0.65f)) {
                     Column(
                         Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,

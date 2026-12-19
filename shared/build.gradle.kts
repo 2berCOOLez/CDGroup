@@ -24,15 +24,23 @@ abstract class GenerateSupabaseConfig : DefaultTask() {
     @get:Input
     abstract val propertiesText: Property<String>
 
+    @get:Input
+    abstract val supabaseUrl: Property<String>
+
+    @get:Input
+    abstract val publishableKey: Property<String>
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
     @TaskAction
     fun generate() {
         val properties = Properties().apply { load(StringReader(propertiesText.get())) }
-        val key = properties.getProperty("publishableKey", "")
+        val url = supabaseUrl.get().ifEmpty { properties.getProperty("url", "") }
+        val key = publishableKey.get().ifEmpty { properties.getProperty("publishableKey", "") }
+        require(url.isEmpty() == key.isEmpty()) { "Set both the Supabase URL and the publishable key." }
         require(key.isEmpty() || key.startsWith("sb_publishable_")) {
-            "supabase.properties must use a Supabase publishable key for browser builds."
+            "The app must use a Supabase publishable key."
         }
         fun literal(value: String) = value.map { char ->
             "\\u" + char.code.toString(16).padStart(4, '0')
@@ -45,7 +53,7 @@ abstract class GenerateSupabaseConfig : DefaultTask() {
                 package com.example.cdgroup.config
 
                 internal object SupabaseConfig {
-                    const val url = ${literal(properties.getProperty("url", ""))}
+                    const val url = ${literal(url)}
                     const val key = ${literal(key)}
                 }
                 """.trimIndent() + "\n"
@@ -55,9 +63,15 @@ abstract class GenerateSupabaseConfig : DefaultTask() {
 }
 
 val generateSupabaseConfig by tasks.registering(GenerateSupabaseConfig::class) {
+    val configDirectory = rootProject.layout.projectDirectory
+    val configFile = providers.gradleProperty("supabaseConfigFile")
+        .map { configDirectory.file(it) }
+        .orElse(configDirectory.file("supabase.properties"))
     propertiesText.set(
-        providers.fileContents(rootProject.layout.projectDirectory.file("supabase.properties")).asText.orElse("")
+        providers.fileContents(configFile).asText.orElse("")
     )
+    supabaseUrl.set(providers.environmentVariable("CDGROUP_SUPABASE_URL").orElse(""))
+    publishableKey.set(providers.environmentVariable("CDGROUP_SUPABASE_PUBLISHABLE_KEY").orElse(""))
     outputDirectory.set(layout.buildDirectory.dir("generated/supabaseConfig"))
 }
 
@@ -108,20 +122,21 @@ compose.resources {
     packageOfResClass = "com.example.cdgroup.resources"
 }
 
-// Static hosts can cache JavaScript for a year. A new bundle must have a new
-// URL even when the Android/application version has not changed.
 tasks.named<Sync>("jsBrowserDistribution") {
+    exclude("skiko.wasm", "skiko.mjs", "skikod8.mjs", "js-reexport-symbols.mjs")
     doLast {
-        val bundle = destinationDir.resolve("cdgroup.js")
-        val digest = MessageDigest.getInstance("SHA-256").digest(bundle.readBytes())
-            .joinToString("") { "%02x".format(it) }.take(16)
-        val versionedName = "cdgroup.$digest.js"
-        bundle.copyTo(destinationDir.resolve(versionedName), overwrite = true)
-
         val index = destinationDir.resolve("index.html")
-        val script = Regex("""src=["']\./cdgroup\.js(?:\?[^"']*)?["']""")
-        val html = index.readText()
-        check(script.containsMatchIn(html)) { "Missing CDGroup entry script in index.html" }
-        index.writeText(html.replace(script, "src=\"./$versionedName\""))
+        var html = index.readText()
+        for (entry in listOf("cdgroup", "startup")) {
+            val script = destinationDir.resolve("$entry.js")
+            val digest = MessageDigest.getInstance("SHA-256").digest(script.readBytes())
+                .take(8).joinToString("") { "%02x".format(it) }
+            val versionedName = "$entry.$digest.js"
+            val source = "src=\"./$entry.js\""
+            check(source in html) { "Missing $entry.js in index.html" }
+            check(script.renameTo(destinationDir.resolve(versionedName))) { "Could not version $entry.js" }
+            html = html.replace(source, "src=\"./$versionedName\"")
+        }
+        index.writeText(html)
     }
 }

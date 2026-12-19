@@ -2,16 +2,24 @@ package com.example.cdgroup
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.content.edit
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.cdgroup.feature.auth.PendingRegistration
 import com.example.cdgroup.feature.group.BunOperationStore
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
+    private var appliedSplashTheme: Int? = null
     private val confirmation = EmailConfirmation(
         BuildConfig.EMAIL_CONFIRMATION_HOST.takeIf { it.isNotEmpty() }
             ?.let { "https://$it/email-confirmed" }
@@ -20,11 +28,45 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val initialDarkTheme = when (getSharedPreferences("appearance", MODE_PRIVATE).getString("theme_mode", null)) {
+            "Dark" -> true
+            "Light" -> false
+            else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        }
+        updateSystemBars(initialDarkTheme)
         val registration = AndroidPendingRegistration(getSharedPreferences("pending_registration", MODE_PRIVATE))
         if (savedInstanceState == null) handleEmailConfirmation(intent)
         val bunOperations = AndroidBunOperationStore(getSharedPreferences("bun_operations", MODE_PRIVATE))
-        setContent { CDGroupApp(registration, confirmation, bunOperations) }
+        setContent {
+            CDGroupApp(registration, confirmation, bunOperations, onThemeChanged = ::updateSystemBars)
+        }
+    }
+
+    private fun updateSystemBars(isDarkTheme: Boolean) {
+        window.setBackgroundDrawable((if (isDarkTheme) Color.rgb(11, 15, 25) else Color.rgb(250, 251, 253)).toDrawable())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val mode = getSharedPreferences("appearance", MODE_PRIVATE).getString("theme_mode", null)
+            val splashTheme = when {
+                mode != "Light" && mode != "Dark" -> R.style.Theme_CDGroup
+                isDarkTheme -> R.style.Theme_CDGroup_StartupDark
+                else -> R.style.Theme_CDGroup_StartupLight
+            }
+            if (appliedSplashTheme != splashTheme) {
+                splashScreen.setSplashScreenTheme(splashTheme)
+                appliedSplashTheme = splashTheme
+            }
+        }
+        val style = if (isDarkTheme) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        window.isNavigationBarContrastEnforced = false
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !isDarkTheme
+            isAppearanceLightNavigationBars = !isDarkTheme
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -41,11 +83,11 @@ private class AndroidPendingRegistration(private val preferences: SharedPreferen
     override val email get() = preferences.getString("email", null)
 
     override fun save(email: String) {
-        preferences.edit().putString("email", email).apply()
+        preferences.edit { putString("email", email) }
     }
 
     override fun clear() {
-        preferences.edit().clear().apply()
+        preferences.edit { clear() }
     }
 }
 

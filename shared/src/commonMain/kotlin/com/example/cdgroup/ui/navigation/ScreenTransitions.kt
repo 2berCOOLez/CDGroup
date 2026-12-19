@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 
@@ -28,6 +29,16 @@ internal fun <T> ScreenHost(
     content: @Composable (T) -> Unit
 ) {
     val parentActive = LocalScreenActive.current
+    if (!navigationAnimationsEnabled) {
+        Box(modifier) {
+            key(screenKey(target)) {
+                CompositionLocalProvider(LocalScreenActive provides parentActive) {
+                    content(target)
+                }
+            }
+        }
+        return
+    }
     val navigation = updateTransition(target, label = "Screen transition")
     navigation.AnimatedContent(
         modifier = modifier,

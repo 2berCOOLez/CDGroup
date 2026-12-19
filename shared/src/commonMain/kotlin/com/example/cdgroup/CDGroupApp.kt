@@ -1,12 +1,25 @@
 package com.example.cdgroup
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import com.example.cdgroup.ui.theme.LocalThemePreference
+import com.example.cdgroup.ui.theme.ThemeMode
+import com.example.cdgroup.ui.theme.ThemePreference
+import com.example.cdgroup.ui.theme.rememberThemePreferenceStore
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.cdgroup.config.SupabaseConfig
 import com.example.cdgroup.feature.auth.AuthScreen
 import com.example.cdgroup.feature.auth.AuthViewModel
 import com.example.cdgroup.feature.auth.EmailConfirmationLink
@@ -43,6 +56,8 @@ class EmailConfirmation(redirectUrl: String) {
 private class AppServices : ViewModel() {
     val client = SupabaseClientFactory.createClient()
     val groups = GroupRepository(client)
+    val telegram = com.example.cdgroup.feature.telegram.TelegramRepository(client)
+    val deadlines = com.example.cdgroup.feature.group.HomeworkDeadlineRepository(client)
 }
 
 @Composable
@@ -50,8 +65,17 @@ fun CDGroupApp(
     registration: PendingRegistration,
     confirmation: EmailConfirmation,
     bunOperationStore: BunOperationStore,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onThemeChanged: (Boolean) -> Unit = {}
 ) {
+    if (SupabaseConfig.url.isEmpty()) {
+        CDGroupTheme(darkTheme = isSystemInDarkTheme()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Подключение к CDGroup не настроено")
+            }
+        }
+        return
+    }
     val services = viewModel { AppServices() }
     val client = services.client
     val auth = viewModel {
@@ -68,10 +92,24 @@ fun CDGroupApp(
         for (failed in confirmation.results) auth.openSignInFromEmail(failed)
     }
 
-    CDGroupTheme {
-        Box(Modifier.fillMaxSize()) {
-            AnimatedMeshBackground(Modifier.matchParentSize())
-            AuthScreen(auth, profile, groups, studentGroups, groupDetail, teacherHomework, recovery, modifier)
+    val hapticDriver = rememberHapticDriver()
+    val haptics = remember(hapticDriver) { AppHaptics(hapticDriver) }
+    val themeStore = rememberThemePreferenceStore()
+    val theme = remember(themeStore) { ThemePreference(themeStore) }
+    val darkTheme = when (theme.mode) {
+        ThemeMode.Light -> false
+        ThemeMode.Dark -> true
+        ThemeMode.System -> isSystemInDarkTheme()
+    }
+    SideEffect { onThemeChanged(darkTheme) }
+    CompositionLocalProvider(LocalThemePreference provides theme, LocalAppHaptics provides haptics,
+        com.example.cdgroup.feature.telegram.LocalTelegramRepository provides services.telegram,
+        com.example.cdgroup.feature.group.LocalHomeworkDeadlineRepository provides services.deadlines) {
+        CDGroupTheme(darkTheme = darkTheme) {
+            Box(Modifier.fillMaxSize()) {
+                AnimatedMeshBackground(Modifier.matchParentSize())
+                AuthScreen(auth, profile, groups, studentGroups, groupDetail, teacherHomework, recovery, modifier)
+            }
         }
     }
 }

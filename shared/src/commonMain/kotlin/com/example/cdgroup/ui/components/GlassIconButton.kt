@@ -1,5 +1,6 @@
 package com.example.cdgroup.ui.components
 
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -31,7 +32,7 @@ internal fun GlassBackButton(
             modifier = modifier.size(48.dp).border(GlassBorder, CircleShape),
             enabled = enabled,
             colors = IconButtonDefaults.iconButtonColors(
-                containerColor = Color.White.copy(alpha = 0.64f), contentColor = GlassInk
+                containerColor = LocalAppColors.current.cardSurface.copy(alpha = 0.64f), contentColor = GlassInk
             )
         ) {
             Icon(painterResource(Res.drawable.ic_arrow_back), label, Modifier.size(19.dp))

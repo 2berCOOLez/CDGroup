@@ -24,16 +24,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +63,10 @@ import com.example.cdgroup.ui.components.FixedBackButtonLayout
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 import org.jetbrains.compose.resources.painterResource
 
+private val ProfileActionShape = RoundedCornerShape(18.dp)
 private val SignOutColor = Color(0xFFA33747)
 
 @Composable
@@ -82,6 +83,7 @@ fun ProfileScreen(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onSignOut: () -> Unit,
+    accountActions: @Composable () -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     var showAvatarMenu by remember { mutableStateOf(false) }
@@ -139,6 +141,7 @@ fun ProfileScreen(
                         Text(state.error, color = MaterialTheme.colorScheme.error)
                         TextButton(onClick = onRetry) { Text("Повторить", color = GlassAccent) }
                         ProfileSignOutButton(onSignOut)
+                        accountActions()
                     } else {
                         Box(
                             Modifier.size(96.dp).clip(CircleShape)
@@ -158,11 +161,14 @@ fun ProfileScreen(
                         }
                         if (editing) {
                             val fieldsVisible = !showAvatarMenu && viewingPhoto == null
+                            val colors = LocalAppColors.current
                             val fieldColors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.White.copy(alpha = 0.60f),
-                                unfocusedContainerColor = Color.White.copy(alpha = 0.48f),
+                                focusedContainerColor = Color.White.copy(alpha = if (colors.isDark) 0.07f else 0.60f),
+                                unfocusedContainerColor = Color.White.copy(alpha = if (colors.isDark) 0.07f else 0.48f),
                                 focusedTextColor = GlassInk, unfocusedTextColor = GlassInk,
-                                focusedBorderColor = GlassAccent, unfocusedBorderColor = GlassMuted.copy(alpha = 0.5f),
+                                focusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.14f) else GlassAccent,
+                                unfocusedBorderColor = if (colors.isDark) Color.White.copy(alpha = 0.14f) else GlassMuted.copy(alpha = 0.5f),
+                                focusedPlaceholderColor = colors.secondaryText, unfocusedPlaceholderColor = colors.secondaryText,
                                 cursorColor = GlassAccent
                             )
                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -225,12 +231,13 @@ fun ProfileScreen(
                         }
                         Column(
                             Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Button(
+                            RoundedButton(
                                 onClick = if (editing) onSave else onEdit, enabled = !editing || !state.saving,
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                                shape = RoundedCornerShape(18.dp),
+                                shape = ProfileActionShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White)
                             ) {
                                 if (editing && state.saving) {
@@ -244,6 +251,7 @@ fun ProfileScreen(
                             }
                             if (!editing || !state.complete) {
                                 ProfileSignOutButton(onSignOut)
+                                accountActions()
                             }
                         }
                     }
@@ -270,14 +278,16 @@ private fun ProfileLabel(text: String) {
 
 @Composable
 private fun ProfileSignOutButton(onSignOut: () -> Unit) {
-    OutlinedButton(
+    val dark = LocalAppColors.current.isDark
+    RoundedButton(
         onClick = onSignOut,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        shape = RoundedCornerShape(18.dp),
+        shape = ProfileActionShape,
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.White.copy(alpha = 0.48f), contentColor = SignOutColor
+            containerColor = Color.White.copy(alpha = if (dark) 0.07f else 0.48f),
+            contentColor = if (dark) Color(0xFFF87171) else SignOutColor
         ),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f))
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (dark) 0.12f else 0.9f))
     ) {
         Icon(painterResource(Res.drawable.ic_exit), null, Modifier.size(18.dp))
         Text("Выйти из аккаунта", Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold)

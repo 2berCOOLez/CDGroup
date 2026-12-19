@@ -1,5 +1,10 @@
 package com.example.cdgroup.feature.student
 
+import com.example.cdgroup.platform.restoreOpenGroup
+import com.example.cdgroup.platform.saveOpenGroup
+
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,7 +24,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -52,12 +56,14 @@ import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.resources.Res
 import com.example.cdgroup.resources.ic_book
 import com.example.cdgroup.resources.ic_keyboard_arrow_right
+import com.example.cdgroup.ui.theme.LocalAppColors
 import com.example.cdgroup.ui.components.GlassAccent
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.GlassRefreshButton
 import com.example.cdgroup.ui.components.GroupCardActions
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.navigation.ScreenHost
 import org.jetbrains.compose.resources.painterResource
 
@@ -70,17 +76,20 @@ private sealed interface StudentScreen {
 
 @Composable
 fun StudentHomeScreen(
+    accountEmail: String,
     studentName: String,
     avatar: Photo?,
     viewModel: StudentGroupsViewModel,
     groupDetailViewModel: GroupDetailViewModel,
+    onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onFindProfile: () -> Unit,
     onParticipantClick: (String, String) -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var groupActions by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
-    var screen by remember { mutableStateOf<StudentScreen>(StudentScreen.Dashboard) }
+    var screen by remember(accountEmail) {
+        mutableStateOf<StudentScreen>(restoreOpenGroup(accountEmail)?.let { StudentScreen.Group(it) } ?: StudentScreen.Dashboard)
+    }
     ScreenHost(
         target = screen,
         screenKey = { it },
@@ -93,7 +102,7 @@ fun StudentHomeScreen(
                 groupId = destination.id,
                 isTeacher = false,
                 viewModel = groupDetailViewModel,
-                onBack = { screen = StudentScreen.Dashboard; viewModel.load() },
+                onBack = { saveOpenGroup(accountEmail, null); screen = StudentScreen.Dashboard; viewModel.load() },
                 onParticipantClick = { userId -> onParticipantClick(destination.id, userId) }
             )
             StudentScreen.Homework -> StudentHomeworkScreen(
@@ -119,12 +128,12 @@ fun StudentHomeScreen(
                     studentName = studentName,
                     avatar = avatar,
                     state = state,
+                    onSettingsClick = onSettingsClick,
                     onProfileClick = onProfileClick,
-                    onFindProfile = onFindProfile,
                     onRefresh = viewModel::load,
                     onRespond = viewModel::respond,
                     onRetryInvitation = viewModel::retryInvitationResponse,
-                    onGroupClick = { screen = StudentScreen.Group(it.id) },
+                    onGroupClick = { saveOpenGroup(accountEmail, it.id); screen = StudentScreen.Group(it.id) },
                     onHomeworkClick = {
                         viewModel.loadHomework()
                         screen = StudentScreen.Homework
@@ -159,8 +168,8 @@ private fun StudentDashboard(
     studentName: String,
     avatar: Photo?,
     state: StudentGroupsState,
+    onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onFindProfile: () -> Unit,
     onRefresh: (() -> Unit) -> Unit,
     onRespond: (String, Boolean) -> Unit,
     onRetryInvitation: (String) -> Unit,
@@ -175,7 +184,7 @@ private fun StudentDashboard(
             contentPadding = PaddingValues(bottom = 24.dp)
         ) {
             item(key = "dashboard-header", contentType = "dashboard-header") {
-                DashboardHeader(studentName, "У", avatar, onFindProfile, onProfileClick)
+                DashboardHeader(studentName, "У", avatar, onSettingsClick, onProfileClick)
             }
             item(key = "greeting", contentType = "greeting") {
                 Column(
@@ -188,7 +197,7 @@ private fun StudentDashboard(
                     )
                     Text(
                         "Привет, ${studentName.substringBefore(' ').ifBlank { "друг" }}!",
-                        color = GlassInk, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold
+                        color = GlassInk, fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -288,11 +297,12 @@ private fun StudentInvitationCard(
             fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp)
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            val shape = RoundedCornerShape(14.dp)
+            RoundedButton(
                 onClick = { onRespond(invitation.id, true) },
                 enabled = enabled,
                 colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White),
-                shape = RoundedCornerShape(14.dp)
+                shape = shape
             ) { Text("Принять") }
             TextButton(
                 onClick = { onRespond(invitation.id, false) },
@@ -319,7 +329,7 @@ private fun StudentHomeworkButton(onClick: () -> Unit, modifier: Modifier = Modi
         )
     }
     Row(
-        modifier.fillMaxWidth().glassCard(24.dp, opacity = 0.68f, borderColor = Color.White)
+        modifier.fillMaxWidth().glassCard(24.dp, opacity = 0.68f, borderColor = Color.White.copy(alpha = if (LocalAppColors.current.isDark) 0.14f else 1f))
             .background(tint).clickable(role = Role.Button, onClick = onClick).padding(18.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -331,8 +341,8 @@ private fun StudentHomeworkButton(onClick: () -> Unit, modifier: Modifier = Modi
             Icon(painterResource(Res.drawable.ic_book), null, Modifier.size(24.dp), tint = GlassAccent)
         }
         Text(
-            "Домашние задания", Modifier.weight(1f), color = GlassInk, fontSize = 21.sp,
-            lineHeight = 26.sp, fontWeight = FontWeight.Bold
+            "Домашние задания", Modifier.weight(1f), color = GlassInk, fontSize = 17.sp,
+            lineHeight = 22.sp, fontWeight = FontWeight.Bold
         )
         Icon(painterResource(Res.drawable.ic_keyboard_arrow_right), null, Modifier.size(24.dp), tint = GlassAccent)
     }
@@ -346,12 +356,14 @@ private fun StudentGroupCard(
     modifier: Modifier = Modifier
 ) {
     val badge = group.resolveBadgeColor()
+    val haptics = LocalAppHaptics.current
     val bitmap = remember(group.avatar) { group.avatar?.decode() }
     Row(
-        modifier.fillMaxWidth().glassCard(22.dp, opacity = 0.68f, borderColor = Color.White)
+        modifier.fillMaxWidth().glassCard(22.dp, opacity = 0.68f, borderColor = Color.White.copy(alpha = if (LocalAppColors.current.isDark) 0.14f else 1f))
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = { onLongClick(bitmap) },
+                onLongClick = { haptics.play(HapticCue.LongPress); onLongClick(bitmap) },
+                hapticFeedbackEnabled = false,
                 onLongClickLabel = "Действия с группой"
             )
             .padding(16.dp),

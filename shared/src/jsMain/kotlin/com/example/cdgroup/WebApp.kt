@@ -71,7 +71,13 @@ fun main() {
                     BrowserPendingRegistration,
                     confirmation,
                     BrowserBunOperationStore,
-                    modifier = Modifier.widthIn(max = 760.dp)
+                    modifier = Modifier.widthIn(max = 760.dp),
+                    onThemeChanged = { dark ->
+                        document.documentElement?.setAttribute("data-theme", if (dark) "dark" else "light")
+                        document.querySelector("meta[name='theme-color']")?.setAttribute(
+                            "content", if (dark) "#0b0f19" else "#fafbfd"
+                        )
+                    }
                 )
             }
         }

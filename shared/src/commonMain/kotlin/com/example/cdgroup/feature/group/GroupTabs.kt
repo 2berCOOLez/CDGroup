@@ -1,5 +1,7 @@
 package com.example.cdgroup.feature.group
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -7,15 +9,16 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -28,14 +31,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.platform.BackHandler
+import com.example.cdgroup.ui.navigation.navigationAnimationsEnabled
 import com.example.cdgroup.resources.Res
 import com.example.cdgroup.resources.ic_bank
 import com.example.cdgroup.resources.ic_group
@@ -48,6 +57,13 @@ import com.example.cdgroup.ui.components.glassCard
 import org.jetbrains.compose.resources.painterResource
 
 private val Muted = Color(0xFF63665F)
+private val RankingScoreStyle: TextStyle @Composable get() = TextStyle(
+    color = GlassInk,
+    fontSize = 21.sp,
+    fontWeight = FontWeight.Bold,
+    fontFeatureSettings = "tnum",
+    textAlign = TextAlign.Center
+)
 private val tabs = listOf(
     Res.drawable.ic_group to "Группа",
     Res.drawable.ic_bank to "Банк",
@@ -68,6 +84,7 @@ internal fun GroupDetailLayout(
     streaks: @Composable (Dp, Boolean, (() -> Unit)?) -> Unit,
     overview: @Composable (Dp, Boolean) -> Unit
 ) {
+    val haptics = LocalAppHaptics.current
     key(groupId) {
         val groupReady = state.isReadyFor(groupId)
         var editingStudent by remember { mutableStateOf<GroupMember?>(null) }
@@ -133,11 +150,13 @@ internal fun GroupDetailLayout(
             BunAdjustmentDialog(
                 student = student,
                 balance = state.bunBalances?.get(student.userId) ?: 0,
+                emoji = state.emoji,
+                currencyName = state.currencyName,
                 saving = state.updatingBuns || state.loadingBuns,
                 error = state.bunUpdateError,
                 pendingDelta = state.pendingBunDeltas[student.userId],
                 onDismiss = { editingStudent = null },
-                onAdjust = { delta, onSaved -> onAdjustBuns(student.userId, delta, onSaved) }
+                onAdjust = { delta, onSaved -> onAdjustBuns(student.userId, delta) { haptics.play(if (delta > 0) HapticCue.Reward else HapticCue.Success); onSaved() } }
             )
         }
     }
@@ -161,17 +180,26 @@ private fun GroupTabs(
     Box(Modifier.fillMaxSize().navigationBarsPadding()) {
         val swipeModifier = if (editing) Modifier else Modifier.pointerInput(Unit) {
             val threshold = 48.dp.toPx()
-            var distance = 0f
-            detectHorizontalDragGestures(
-                onDragStart = { distance = 0f },
-                onDragEnd = {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                // Mouse clicks must not become tab swipes when the pointer drifts.
+                if (down.type != PointerType.Touch) return@awaitEachGesture
+                var distance = 0f
+                val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, overSlop ->
+                    distance = overSlop
+                    change.consume()
+                } ?: return@awaitEachGesture
+                val completed = horizontalDrag(drag.id) { change ->
+                    distance += change.positionChange().x
+                    change.consume()
+                }
+                if (completed) {
                     if (distance <= -threshold) selectedPage = (selectedPage + 1).coerceAtMost(tabs.lastIndex)
                     if (distance >= threshold) selectedPage = (selectedPage - 1).coerceAtLeast(0)
-                },
-                onHorizontalDrag = { _, dragAmount -> distance += dragAmount }
-            )
+                }
+            }
         }
-        AnimatedContent(
+        if (navigationAnimationsEnabled) AnimatedContent(
             targetState = selectedPage,
             modifier = Modifier.matchParentSize().then(swipeModifier),
             transitionSpec = { (fadeIn(tween(180)) togetherWith fadeOut(tween(150))).using(null) },
@@ -180,6 +208,13 @@ private fun GroupTabs(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
                     tabStates.SaveableStateProvider(page) { content(page, bottomClearance) { selectedPage = 0 } }
+                }
+            }
+        }
+        else Box(Modifier.matchParentSize().then(swipeModifier), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
+                tabStates.SaveableStateProvider(selectedPage) {
+                    content(selectedPage, bottomClearance) { selectedPage = 0 }
                 }
             }
         }
@@ -225,10 +260,11 @@ private fun BunsBank(
         state.members.filter { !it.isTeacher && it.userId in state.bunPlaces }
             .sortedBy { state.bunPlaces.getValue(it.userId) }
     }
+    val scoreWidth = rememberRankingScoreWidth(state.bunBalances?.values.orEmpty())
     val modifier = if (compact) Modifier.fillMaxWidth().padding(16.dp) else Modifier.fillMaxSize().statusBarsPadding()
     Column(modifier, horizontalAlignment = if (compact) Alignment.Start else Alignment.CenterHorizontally) {
         GroupRankingHeader(
-            title = if (compact) "Банк" else "BunsBank",
+            title = "Банк",
             compact = compact,
             onBack = onBack,
             modifier = Modifier.padding(
@@ -261,7 +297,9 @@ private fun BunsBank(
                     GroupRankingCard(
                         name = student.fullName,
                         place = state.bunPlaces.getValue(student.userId),
-                        score = "🍩 ${balance ?: "—"}",
+                        score = balance?.toString() ?: "—",
+                        scoreSymbol = state.emoji,
+                        scoreWidth = scoreWidth,
                         onClick = if (onBalanceClick != null) {
                             if (balance != null && !state.loadingBuns && !state.updatingBuns) {
                                 { onBalanceClick(student) }
@@ -315,11 +353,15 @@ internal fun GroupRankingCard(
     name: String?,
     place: Int,
     score: String?,
+    scoreSymbol: String,
+    scoreWidth: Dp = 34.dp,
     onClick: (() -> Unit)? = null,
+    highlightColor: Color = Color.Transparent,
     details: @Composable ColumnScope.() -> Unit = {}
 ) {
     Column(
         Modifier.fillMaxWidth().glassCard(22.dp, opacity = 0.65f)
+            .background(highlightColor)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -333,10 +375,39 @@ internal fun GroupRankingCard(
                 PodiumMedal(place)
             }
             if (score != null) {
-                Text(score, color = GlassInk, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Text(scoreSymbol, fontSize = 21.sp, maxLines = 1)
+                    }
+                    Box(Modifier.width(scoreWidth), contentAlignment = Alignment.Center) {
+                        Text(
+                            score,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = RankingScoreStyle,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
         }
         details()
+    }
+}
+
+@Composable
+internal fun rememberRankingScoreWidth(scores: Collection<Int>): Dp {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val scoreStyle = RankingScoreStyle
+    return remember(scores, textMeasurer, density, scoreStyle) {
+        val maxWidth = scores.maxOfOrNull {
+            textMeasurer.measure(it.toString(), style = scoreStyle, maxLines = 1).size.width
+        } ?: 0
+        with(density) { maxWidth.toDp() }.coerceAtLeast(34.dp)
     }
 }
 
@@ -355,6 +426,8 @@ private fun PodiumMedal(place: Int) {
 private fun BunAdjustmentDialog(
     student: GroupMember,
     balance: Int,
+    emoji: String,
+    currencyName: String,
     saving: Boolean,
     error: String?,
     pendingDelta: Int?,
@@ -363,9 +436,9 @@ private fun BunAdjustmentDialog(
 ) {
     GroupNumberDialog(
         student = student,
-        heading = "BUNSBANK",
-        label = "Баланс",
-        symbol = "🍩",
+        heading = "ИЗМЕНИТЬ БАЛАНС",
+        label = "Баланс · $currencyName",
+        symbol = emoji,
         currentValue = balance,
         saving = saving,
         onDismiss = onDismiss,
@@ -374,23 +447,5 @@ private fun BunAdjustmentDialog(
         error = if (pendingDelta != null) {
             "Предыдущее изменение ${if (pendingDelta > 0) "+" else ""}$pendingDelta не подтверждено. Нажмите «Повторить», чтобы проверить результат."
         } else error
-    ) { value, onChange ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(-2, -1, 1, 2).forEach { delta ->
-                Button(
-                    onClick = { value?.let { onChange(it + delta) } },
-                    enabled = value != null && value.toLong() + delta in 0L..Int.MAX_VALUE.toLong(),
-                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (delta < 0) Color(0xFFB3261E) else Color(0xFF08772D),
-                        contentColor = Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 4.dp)
-                ) {
-                    Text(if (delta < 0) "−${-delta}" else "+$delta", fontSize = 17.sp)
-                }
-            }
-        }
-    }
+    )
 }

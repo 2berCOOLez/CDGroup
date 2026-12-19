@@ -1,5 +1,10 @@
 package com.example.cdgroup.feature.teacher
 
+import com.example.cdgroup.platform.restoreOpenGroup
+import com.example.cdgroup.platform.saveOpenGroup
+
+import com.example.cdgroup.ui.haptics.*
+
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +34,7 @@ import com.example.cdgroup.feature.group.GroupDetailViewModel
 import com.example.cdgroup.feature.group.resolveBadgeColor
 import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.platform.BackHandler
+import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.navigation.ScreenHost
 
 private val UsernameSeparator = Regex("[\\s,]+")
@@ -36,16 +43,18 @@ private data class TeacherDestination(val groupId: String?, val creatingGroup: B
 
 @Composable
 fun TeacherHomeScreen(
+    accountEmail: String,
     teacherName: String,
     avatar: Photo?,
     viewModel: GroupsViewModel,
     groupDetailViewModel: GroupDetailViewModel,
     homeworkViewModel: TeacherHomeworkViewModel,
+    onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onFindProfile: () -> Unit,
     onInviteStudent: (String) -> Unit,
     onParticipantClick: (String, String) -> Unit
 ) {
+    val haptics = LocalAppHaptics.current
     val groupState by viewModel.state.collectAsStateWithLifecycle()
     var groupActions by remember { mutableStateOf<Pair<String, ImageBitmap?>?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -53,7 +62,7 @@ fun TeacherHomeScreen(
     var invitationGroupId by remember { mutableStateOf<String?>(null) }
     var failedPhotos by remember { mutableStateOf(emptyList<String>()) }
     var invitationErrors by remember { mutableStateOf(emptyMap<String, String>()) }
-    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var selectedGroupId by remember(accountEmail) { mutableStateOf(restoreOpenGroup(accountEmail)) }
 
     ScreenHost(
         target = TeacherDestination(selectedGroupId, showAddDialog),
@@ -65,7 +74,7 @@ fun TeacherHomeScreen(
             GroupDetailScreen(
                 groupId = groupId, isTeacher = true, viewModel = groupDetailViewModel,
                 teacherHomeworkViewModel = homeworkViewModel,
-                onBack = { selectedGroupId = null; viewModel.load() },
+                onBack = { saveOpenGroup(accountEmail, null); selectedGroupId = null; viewModel.load() },
                 onParticipantClick = { userId -> onParticipantClick(groupId, userId) },
                 onInviteClick = { onInviteStudent(groupId) }
             )
@@ -83,8 +92,9 @@ fun TeacherHomeScreen(
                 onBack = { showAddDialog = false },
                 creating = groupState.creating,
                 error = groupState.createError,
-                onCreate = { name, description, badgeColor, cover, avatar ->
-                    viewModel.create(name, description, badgeColor, usernames, cover, avatar) { group, errors, photos ->
+                onCreate = { name, description, badgeColor, cover, avatar, emoji, currencyName ->
+                    viewModel.create(name, description, badgeColor, usernames, cover, avatar, emoji, currencyName) { group, errors, photos ->
+                        haptics.play(HapticCue.Success)
                         failedPhotos = photos
                         invitationGroupId = group.id
                         invitationErrors = errors
@@ -99,10 +109,10 @@ fun TeacherHomeScreen(
                     teacherName = teacherName,
                     avatar = avatar,
                     state = groupState,
+                    onSettingsClick = onSettingsClick,
                     onProfileClick = onProfileClick,
-                    onFindProfile = onFindProfile,
                     onRetry = viewModel::load,
-                    onGroupClick = { selectedGroupId = it.id },
+                    onGroupClick = { saveOpenGroup(accountEmail, it.id); selectedGroupId = it.id },
                     onGroupActions = { group, groupAvatar ->
                         viewModel.clearDeleteError()
                         groupActions = group.id to groupAvatar
@@ -152,7 +162,12 @@ fun TeacherHomeScreen(
                             }) { Text("Пригласить снова") }
                         },
                         dismissButton = {
-                            TextButton(onClick = { invitationGroupId = null }) { Text("Закрыть") }
+                            RoundedButton(
+                                onClick = { invitationGroupId = null },
+                                shape = ButtonDefaults.textShape,
+                                colors = ButtonDefaults.textButtonColors(),
+                                contentPadding = ButtonDefaults.TextButtonContentPadding
+                            ) { Text("Закрыть") }
                         }
                     )
                 }

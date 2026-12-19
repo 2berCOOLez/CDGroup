@@ -44,7 +44,8 @@ data class StudentHomework(
     val guildId: String?,
     val channelId: String?,
     val content: String,
-    val attachmentNames: PersistentList<String>
+    val attachmentNames: PersistentList<String>,
+    val dueAt: Instant? = null
 ) {
     val discordUrl: String?
         get() = if (guildId != null && channelId != null) {
@@ -91,9 +92,10 @@ internal data class HomeworkRow(
     @SerialName("group_name") val groupName: String? = null,
     @SerialName("archive_count") val archiveCount: Long = 0,
     @SerialName("posted_at") val postedAt: String? = null,
+    @SerialName("due_at") val dueAt: String? = null,
     val completed: Boolean? = null
 ) {
-    fun assignment() = StudentHomework(messageId, guildId, channelId, content, attachmentNames.toPersistentList())
+    fun assignment() = StudentHomework(messageId, guildId, channelId, content, attachmentNames.toPersistentList(), dueAt?.let(Instant::parse))
 
     fun archivedAssignment() = ArchivedStudentHomework(assignment(), postedAt?.let(Instant::parse), completed)
 
@@ -162,7 +164,7 @@ class StudentGroupsViewModel(
         mutableState.value = mutableState.value.copy(homeworkLoading = true, homeworkError = false)
         homeworkJob = dataScope.launch {
             try {
-                val groups = client.postgrest.rpc("get_student_homework").decodeList<HomeworkRow>()
+                val groups = client.postgrest.rpc("get_student_homework_with_deadlines").decodeList<HomeworkRow>()
                 mutableState.value = mutableState.value.copy(
                     homework = groups.map(HomeworkRow::group).toPersistentList(),
                     homeworkLoading = false,
@@ -233,7 +235,7 @@ class StudentGroupsViewModel(
                     put("p_message_id", group.current.messageId)
                     put("p_done", done)
                 })
-                val refreshed = client.postgrest.rpc("get_student_homework").decodeList<HomeworkRow>()
+                val refreshed = client.postgrest.rpc("get_student_homework_with_deadlines").decodeList<HomeworkRow>()
                 mutableState.value = mutableState.value.copy(
                     homework = refreshed.map(HomeworkRow::group).toPersistentList(),
                     savingHomeworkGroupId = null

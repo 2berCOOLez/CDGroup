@@ -26,13 +26,14 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.GlassRefreshButton
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.components.RoundedButton
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -298,29 +300,68 @@ internal fun HomeworkCard(
     title: String? = null,
     completion: (@Composable () -> Unit)? = null
 ) {
-    val uriHandler = LocalUriHandler.current
-    val discordUrl = assignment.discordUrl
     Column(
         Modifier.fillMaxWidth().glassCard(22.dp, opacity = 0.75f).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        HomeworkContent(assignment, postedAt, compactDiscord, title, completion = completion)
+    }
+}
+
+@Immutable
+internal data class HomeworkPresentation(
+    val date: String?,
+    val content: AnnotatedString,
+    val attachments: String,
+    val discordUrl: String?
+)
+
+internal fun prepareHomeworkPresentation(
+    assignment: StudentHomework,
+    postedAt: Instant?,
+    timeZone: TimeZone,
+    accent: Color = com.example.cdgroup.ui.theme.LightAppColors.accentBlue
+) = HomeworkPresentation(
+    date = postedAt?.toLocalDateTime(timeZone)?.date?.format(archiveDateFormat),
+    content = homeworkWithLinks(assignment.content, accent),
+    attachments = assignment.attachmentNames.joinToString("\n"),
+    discordUrl = assignment.discordUrl
+)
+
+@Composable
+internal fun HomeworkContent(
+    assignment: StudentHomework,
+    postedAt: Instant? = null,
+    compactDiscord: Boolean = false,
+    title: String? = null,
+    current: Boolean = false,
+    presentation: HomeworkPresentation? = null,
+    showDeadline: Boolean = true,
+    completion: (@Composable () -> Unit)? = null
+) {
+    val uriHandler = LocalUriHandler.current
+    val timeZone = TimeZone.currentSystemDefault()
+    val accent = GlassAccent
+    val display = presentation ?: remember(assignment, postedAt, timeZone, accent) {
+        prepareHomeworkPresentation(assignment, postedAt, timeZone, accent)
+    }
+    val discordUrl = display.discordUrl
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (title != null) {
             Text(title, color = GlassInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
         }
-        if (postedAt != null) {
-            val timeZone = TimeZone.currentSystemDefault()
-            val date = remember(postedAt, timeZone) {
-                postedAt.toLocalDateTime(timeZone).date.format(archiveDateFormat)
-            }
-            Text(date, color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        display.date?.let { date ->
+            Text(if (current) "$date • Актуальное" else date, color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
-        if (assignment.content.isNotBlank()) {
-            val content = remember(assignment.content) { homeworkWithLinks(assignment.content) }
-            Text(content, color = GlassInk, fontSize = 16.sp, lineHeight = 23.sp)
+        if (showDeadline) assignment.dueAt?.let {
+            Text("Срок: ${com.example.cdgroup.feature.group.formatHomeworkDeadline(it)} МСК", color = GlassMuted, fontSize = 13.sp)
         }
-        if (assignment.attachmentNames.isNotEmpty()) {
-            Text(assignment.attachmentNames.joinToString("\n"), color = GlassMuted, fontSize = 13.sp)
+        if (display.content.isNotBlank()) {
+            Text(display.content, color = GlassInk, fontSize = 16.sp, lineHeight = 23.sp)
+        }
+        if (display.attachments.isNotEmpty()) {
+            Text(display.attachments, color = GlassMuted, fontSize = 13.sp)
         }
         if (completion != null || discordUrl != null) {
             HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
@@ -343,10 +384,11 @@ internal fun HomeworkCard(
 
 @Composable
 private fun DiscordButton(modifier: Modifier = Modifier, compact: Boolean = false, onClick: () -> Unit) {
-    Button(
+    val shape = RoundedCornerShape(14.dp)
+    RoundedButton(
         onClick = onClick,
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = shape,
         colors = if (compact) {
             ButtonDefaults.buttonColors(containerColor = archiveBadgeBlue, contentColor = GlassAccent)
         } else {
@@ -408,8 +450,8 @@ private fun HomeworkCompletionToggle(completed: Boolean, enabled: Boolean, onCha
     }
 }
 
-private fun homeworkWithLinks(content: String) = buildAnnotatedString {
-    val linkStyle = TextLinkStyles(SpanStyle(color = GlassAccent, textDecoration = TextDecoration.Underline))
+private fun homeworkWithLinks(content: String, accent: Color) = buildAnnotatedString {
+    val linkStyle = TextLinkStyles(SpanStyle(color = accent, textDecoration = TextDecoration.Underline))
     var remainingStart = 0
     for (match in homeworkLinkPattern.findAll(content)) {
         append(content.substring(remainingStart, match.range.first))

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stable names: Android persists the selected splash theme between launches. -->
+    <style name="Theme.CDGroup.StartupDark" parent="Theme.CDGroup">
+        <item name="android:windowBackground">#0B0F19</item>
+        <item name="android:windowSplashScreenBackground">#0B0F19</item>
+    </style>
+    <style name="Theme.CDGroup.StartupLight" parent="Theme.CDGroup">
+        <item name="android:windowBackground">#FAFBFD</item>
+        <item name="android:windowSplashScreenBackground">#FAFBFD</item>
+    </style>
+</resources>

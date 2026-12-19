@@ -1,5 +1,7 @@
 package com.example.cdgroup.feature.teacher
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -53,8 +55,8 @@ internal fun TeacherDashboard(
     teacherName: String,
     avatar: Photo?,
     state: GroupsUiState,
+    onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit,
-    onFindProfile: () -> Unit,
     onRetry: () -> Unit,
     onGroupClick: (Group) -> Unit,
     onGroupActions: (Group, ImageBitmap?) -> Unit,
@@ -65,7 +67,7 @@ internal fun TeacherDashboard(
             Modifier.widthIn(max = 640.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding()
         ) {
             Column(Modifier.fillMaxSize()) {
-                DashboardHeader(teacherName, "П", avatar, onFindProfile, onProfileClick)
+                DashboardHeader(teacherName, "П", avatar, onSettingsClick, onProfileClick)
 
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -155,10 +157,12 @@ private fun TeacherGroupCard(
     val badgeGradient = remember(badge) { Brush.linearGradient(listOf(badge.light, badge.deep)) }
     val photo = remember(group.avatar) { group.avatar?.decode() }
     Box(Modifier.fillMaxWidth().dashboardGlass()) {
+        val haptics = LocalAppHaptics.current
         Row(
             Modifier.fillMaxWidth().combinedClickable(
                 onClick = onClick,
-                onLongClick = onLongClick?.let { openActions -> { openActions(photo) } },
+                onLongClick = onLongClick?.let { openActions -> { haptics.play(HapticCue.LongPress); openActions(photo) } },
+                hapticFeedbackEnabled = false,
                 onLongClickLabel = "Действия с группой"
             ).padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),

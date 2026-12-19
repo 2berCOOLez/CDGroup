@@ -1,12 +1,16 @@
 package com.example.cdgroup.feature.group
 
+import com.example.cdgroup.ui.haptics.*
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +26,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -50,6 +53,8 @@ import com.example.cdgroup.resources.ic_warning
 import com.example.cdgroup.ui.components.GlassDialog
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
+import com.example.cdgroup.ui.components.RoundedButton
+import com.example.cdgroup.ui.theme.LocalAppColors
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -73,8 +78,8 @@ internal enum class GroupAction(
         get() = if (this == Delete) icon else Res.drawable.ic_warning
 
     fun consequences(groupName: String) = when (this) {
-        Delete -> "Группа «$groupName», её приглашения, плюшки и стрики будут удалены. Отменить это действие нельзя."
-        Leave -> "Твои плюшки и стрики в группе «$groupName» будут удалены."
+        Delete -> "Группа «$groupName», её приглашения, баллы и стрики будут удалены. Отменить это действие нельзя."
+        Leave -> "Твои баллы и стрики в группе «$groupName» будут удалены."
     }
 }
 
@@ -89,6 +94,14 @@ internal fun GroupActionDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val haptics = LocalAppHaptics.current
+    val dark = LocalAppColors.current.isDark
+    val dangerBackground = if (dark) ConfirmBackground.copy(alpha = 0.16f) else DangerBackground
+    val dangerInk = if (dark) Color(0xFFF87171) else DangerInk
+    val dangerBorder = if (dark) BorderStroke(1.dp, ConfirmBackground.copy(alpha = 0.30f)) else null
+    val cancelBackground = if (dark) Color.White.copy(alpha = 0.08f) else CancelBackground
+    val cancelInk = if (dark) Color(0xFFE2E8F0) else GlassMuted
+    val cancelBorder = if (dark) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else null
     var confirming by remember { mutableStateOf(false) }
     var secondsLeft by remember { mutableIntStateOf(3) }
     LaunchedEffect(confirming) {
@@ -117,10 +130,11 @@ internal fun GroupActionDialog(
             ) {
                 if (finalStep) {
                     Box(
-                        Modifier.size(52.dp).background(DangerBackground, CircleShape),
+                        Modifier.size(52.dp).background(dangerBackground, CircleShape)
+                            .then(if (dangerBorder != null) Modifier.border(dangerBorder, CircleShape) else Modifier),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(painterResource(action.confirmationIcon), contentDescription = null, tint = DangerInk)
+                        Icon(painterResource(action.confirmationIcon), contentDescription = null, tint = dangerInk)
                     }
                 } else {
                     Box(
@@ -150,14 +164,14 @@ internal fun GroupActionDialog(
                 )
                 if (finalStep) {
                     Text(action.consequences(groupName), color = GlassMuted, textAlign = TextAlign.Center)
-                    error?.let { Text(it, color = DangerInk, textAlign = TextAlign.Center) }
+                    error?.let { Text(it, color = dangerInk, textAlign = TextAlign.Center) }
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         GroupActionButton(
-                            "Отмена", CancelBackground, GlassMuted, onDismiss,
-                            modifier = Modifier.weight(1f), enabled = !busy
+                            "Отмена", cancelBackground, cancelInk, onDismiss,
+                            modifier = Modifier.weight(1f), enabled = !busy, border = cancelBorder
                         )
                         GroupActionButton(
                             label = when {
@@ -176,12 +190,13 @@ internal fun GroupActionDialog(
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         GroupActionButton(
-                            action.label, DangerBackground, DangerInk, { confirming = true },
-                            modifier = Modifier.fillMaxWidth(), enabled = !confirming && !busy, icon = action.icon
+                            action.label, dangerBackground, dangerInk, { haptics.play(HapticCue.Important); confirming = true },
+                            modifier = Modifier.fillMaxWidth(), enabled = !confirming && !busy, icon = action.icon,
+                            border = dangerBorder
                         )
                         GroupActionButton(
-                            "Отмена", CancelBackground, GlassMuted, onDismiss,
-                            modifier = Modifier.fillMaxWidth(), enabled = !confirming && !busy
+                            "Отмена", cancelBackground, cancelInk, onDismiss,
+                            modifier = Modifier.fillMaxWidth(), enabled = !confirming && !busy, border = cancelBorder
                         )
                     }
                 }
@@ -199,18 +214,22 @@ private fun GroupActionButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: DrawableResource? = null,
-    bold: Boolean = false
+    bold: Boolean = false,
+    border: BorderStroke? = null
 ) {
-    Button(
+    val dark = LocalAppColors.current.isDark
+    val shape = RoundedCornerShape(16.dp)
+    RoundedButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
+        border = border,
         colors = ButtonDefaults.buttonColors(
             containerColor = background,
             contentColor = ink,
-            disabledContainerColor = if (bold) DangerBackground else background,
-            disabledContentColor = GlassMuted
+            disabledContainerColor = if (bold && !dark) DangerBackground else background,
+            disabledContentColor = if (dark) ink else GlassMuted
         ),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
     ) {

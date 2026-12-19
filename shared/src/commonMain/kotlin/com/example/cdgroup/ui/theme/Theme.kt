@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import com.example.cdgroup.platform.dynamicColorScheme
 
 private val DarkColorScheme = darkColorScheme(
@@ -23,15 +24,27 @@ private val LightColorScheme = lightColorScheme(
 fun CDGroupTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val colors = if (dynamicColor) dynamicColorScheme(darkTheme) else null
     val colorScheme = colors ?: if (darkTheme) DarkColorScheme else LightColorScheme
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
+    val appColors = if (darkTheme) DarkAppColors else LightAppColors
+    val themedScheme = colorScheme.copy(
+        primary = appColors.accentBlue,
+        background = appColors.backgroundBase,
+        surface = appColors.dialogSurface,
+        onBackground = appColors.primaryText,
+        onSurface = appColors.primaryText,
+        onSurfaceVariant = appColors.secondaryText,
+        outline = appColors.cardBorder
     )
+    CompositionLocalProvider(LocalAppColors provides appColors) {
+        MaterialTheme(
+            colorScheme = themedScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

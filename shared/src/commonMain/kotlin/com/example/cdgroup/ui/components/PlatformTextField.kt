@@ -4,7 +4,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-internal enum class NativeFieldAppearance { Outlined, Plain, Number }
+internal enum class NativeFieldAppearance { Outlined, Plain, Number, Emoji, Time }
+
+internal expect class PlatformTextFieldFocusRequester() {
+    fun requestFocus()
+}
 
 /** Browser inputs own focus, selection and copy/paste; Android uses [fallback]. */
 @Composable
@@ -28,5 +32,7 @@ internal expect fun PlatformTextField(
     onSubmit: (() -> Unit)? = null,
     selectAllOnFocus: Boolean = false,
     appearance: NativeFieldAppearance = NativeFieldAppearance.Outlined,
+    focusRequester: PlatformTextFieldFocusRequester? = null,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
     fallback: @Composable () -> Unit
 )

@@ -41,8 +41,8 @@ class ProfileViewModel(private val repository: ProfileRepository) : SessionViewM
     suspend fun loadStudentStats(groupId: String, studentId: String) =
         repository.loadStudentStats(groupId, studentId)
 
-    suspend fun findPublicProfile(userId: String?, username: String?) =
-        repository.findPublicProfile(userId, username)
+    suspend fun findPublicProfile(userId: String) =
+        repository.findPublicProfile(userId)
 
     fun load() {
         if (_uiState.value.saving) return
@@ -102,7 +102,7 @@ class ProfileViewModel(private val repository: ProfileRepository) : SessionViewM
         }
     }
 
-    fun save() {
+    fun save(onSaved: () -> Unit = {}) {
         val state = _uiState.value
         if (state.loading || state.saving || state.draft == null) return
         val name = ProfileRules.normalizeName(state.fullName)
@@ -123,6 +123,7 @@ class ProfileViewModel(private val repository: ProfileRepository) : SessionViewM
                 val profile = repository.save(name, username, state.bio.trim(), state.avatar?.takeIf { state.avatarChanged }?.copyBytes(), state.avatarRemoved)
                 currentCoroutineContext().ensureActive()
                 _uiState.value = ProfileUiState(loading = false, saved = profile)
+                onSaved()
             } catch (cause: Throwable) {
                 if (cause is CancellationException) throw cause
                 val message = if (cause.message?.contains("profiles_username_unique") == true ||

@@ -1,5 +1,6 @@
 package com.example.cdgroup.feature.common
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Text
+import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -25,20 +27,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.resources.Res
-import com.example.cdgroup.resources.ic_search
+import com.example.cdgroup.resources.ic_settings
+import org.jetbrains.compose.resources.painterResource
+import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.ui.components.GlassAccent
 import com.example.cdgroup.ui.components.GlassBorder
 import com.example.cdgroup.ui.components.GlassInk
-import org.jetbrains.compose.resources.painterResource
 
 @Composable
 internal fun DashboardHeader(
     name: String,
     fallbackInitial: String,
     avatar: Photo?,
-    onFindProfile: () -> Unit,
+    onSettingsClick: () -> Unit,
     onProfileClick: () -> Unit
 ) {
     Row(
@@ -50,19 +52,21 @@ internal fun DashboardHeader(
             "CDG", modifier = Modifier.weight(1f), color = GlassInk,
             fontSize = 22.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp
         )
+        val dark = LocalAppColors.current.isDark
+        val controlBorder = if (dark) BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)) else GlassBorder
         val controlColors = IconButtonDefaults.iconButtonColors(
-            containerColor = Color.White.copy(alpha = 0.58f), contentColor = GlassInk
+            containerColor = Color.White.copy(alpha = if (dark) 0.10f else 0.58f), contentColor = GlassInk
         )
         IconButton(
-            onClick = onFindProfile,
-            modifier = Modifier.size(48.dp).border(GlassBorder, CircleShape),
+            onClick = onSettingsClick,
+            modifier = Modifier.size(48.dp).border(controlBorder, CircleShape),
             colors = controlColors
         ) {
-            Icon(painterResource(Res.drawable.ic_search), contentDescription = "Найти человека")
+            Icon(painterResource(Res.drawable.ic_settings), "Открыть настройки", Modifier.size(24.dp))
         }
         IconButton(
             onClick = onProfileClick,
-            modifier = Modifier.size(48.dp).border(GlassBorder, CircleShape),
+            modifier = Modifier.size(48.dp).border(controlBorder, CircleShape),
             colors = controlColors
         ) {
             val photo = remember(avatar) { avatar?.decode() }

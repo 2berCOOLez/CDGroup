@@ -32,6 +32,14 @@ data class AuthUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val notice: String? = null,
+    val legalRelease: LegalRelease? = null,
+    val legalLoading: Boolean = false,
+    val legalError: String? = null,
+    val consentChecked: Boolean = false,
+    val termsChecked: Boolean = false,
+    val age14Checked: Boolean = false,
+    val deleting: Boolean = false,
+    val deletionError: String? = null,
     val account: AuthAccount? = null
 )
 
@@ -90,12 +98,74 @@ class AuthViewModel(
         }
     }
 
-    fun setRegistration(enabled: Boolean) = _uiState.update {
+    fun loadLegalRelease(onSuccess: () -> Unit = {}) {
+        if (_uiState.value.legalLoading) return
+        _uiState.update { it.copy(legalLoading = true, legalError = null, error = null) }
+        viewModelScope.launch {
+            try {
+                val release = repository.legalRelease()
+                _uiState.update { it.copy(legalRelease = release,
+                    legalError = if (release == null) "Документы пока не опубликованы" else null,
+                    consentChecked = it.consentChecked && it.legalRelease?.version == release?.version,
+                    termsChecked = it.termsChecked && it.legalRelease?.termsVersion == release?.termsVersion) }
+                if (release != null) onSuccess()
+            }
+            catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _uiState.update { it.copy(error = "Не удалось загрузить документы. Попробуйте ещё раз",
+                    legalError = "Не удалось загрузить документы. Проверьте интернет и попробуйте ещё раз") }
+            } finally {
+                _uiState.update { it.copy(legalLoading = false) }
+            }
+        }
+    }
+    fun setTerms(value: Boolean) = _uiState.update { it.copy(termsChecked = value, error = null) }
+    fun setConsent(value: Boolean) = _uiState.update { it.copy(consentChecked = value, error = null) }
+    fun setAge14(value: Boolean) = _uiState.update { it.copy(age14Checked = value, error = null) }
+
+    fun acceptConsent() {
+        val s = _uiState.value
+        val release = s.legalRelease ?: return
+        if (!s.consentChecked || !s.termsChecked || !s.age14Checked || s.isLoading) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, error = null) }
+            try {
+                repository.acceptConsent(release.version, s.age14Checked, release.termsVersion)
+                val account = repository.currentAccount()
+                    ?: throw AuthUserMessageException("Войдите снова")
+                _uiState.update { it.copy(account = account, isLoading = false) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _uiState.update { it.copy(isLoading = false, error = "Не удалось сохранить согласие. Попробуйте ещё раз") }
+            }
+        }
+    }
+
+    fun deleteAccount(password: String) {
+        if (_uiState.value.deleting || password.isEmpty()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(deleting = true, deletionError = null) }
+            try {
+                repository.deleteAccount(password)
+                pendingRegistration.clear()
+                _uiState.value = AuthUiState(restoringSession = false,
+                    notice = null, error = "Запрос принят. Аккаунт закрыт; очистка данных выполняется на сервере")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _uiState.update { it.copy(deleting = false, deletionError = e.toAuthMessage()) }
+            }
+        }
+    }
+
+    fun setRegistration(enabled: Boolean) {
+        if (enabled) loadLegalRelease()
+        _uiState.update {
         if (it.isLoading) it
         else it.copy(
             isRegistration = enabled, role = null, password = "", confirmPassword = "",
-            error = null, notice = null
+            error = null, notice = null, consentChecked = false, termsChecked = false, age14Checked = false
         )
+    }
     }
     fun setEmail(value: String) = _uiState.update { it.copy(email = value, error = null) }
     fun setPassword(value: String) = _uiState.update { it.copy(password = value, error = null) }
@@ -108,6 +178,10 @@ class AuthViewModel(
         if (state.isRegistration && role == null) return
         val email = state.email.trim()
         val error = when {
+            state.isRegistration && state.legalRelease == null -> "Регистрация пока недоступна: документы не опубликованы"
+            state.isRegistration && !state.age14Checked -> "Подтвердите, что вам исполнилось 14 лет"
+            state.isRegistration && !state.termsChecked -> "Примите условия пользования"
+            state.isRegistration && !state.consentChecked -> "Для регистрации необходимо отдельное согласие на обработку данных"
             !isValidEmail(email) -> "Введите корректную почту"
             state.password.length < 8 -> "Пароль должен содержать не менее 8 символов"
             state.isRegistration && state.password != state.confirmPassword -> "Пароли не совпадают"
@@ -120,7 +194,7 @@ class AuthViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, notice = null) }
             runCatching {
-                if (role != null) repository.register(email, state.password, role)
+                if (role != null) repository.register(email, state.password, role, checkNotNull(state.legalRelease).version, checkNotNull(state.legalRelease).termsVersion)
                 else RegistrationResult.SignedIn(repository.signIn(email, state.password))
             }.onSuccess { result ->
                 when (result) {
