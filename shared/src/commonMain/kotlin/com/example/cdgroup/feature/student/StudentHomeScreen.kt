@@ -109,7 +109,7 @@ fun StudentHomeScreen(
                 state = state,
                 onBack = { screen = StudentScreen.Dashboard },
                 onRefresh = viewModel::loadHomework,
-                onSetDone = viewModel::setHomeworkDone,
+                viewModel = viewModel,
                 onOpenArchive = { group ->
                     viewModel.openHomeworkArchive(group)
                     screen = StudentScreen.HomeworkArchive(group.id)
@@ -117,6 +117,8 @@ fun StudentHomeScreen(
             )
             is StudentScreen.HomeworkArchive -> StudentHomeworkArchiveScreen(
                 archive = state.homeworkArchive?.takeIf { it.groupId == destination.groupId },
+                state = state,
+                viewModel = viewModel,
                 onBack = {
                     screen = StudentScreen.Homework
                     viewModel.loadHomework()

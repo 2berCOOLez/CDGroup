@@ -20,9 +20,9 @@ Keep your classes organized in dedicated groups. Each group has its own name, de
 
 ### Homework and archives
 
-See the latest homework for your groups in one place and mark assignments as done or not done. Each group keeps its current assignment and the three most recent previous assignments. Older assignments and their completion marks are removed automatically.
+Submit an answer as text, a link, or both. You can edit your answer while it is awaiting review or send a new attempt if your teacher returns it. Previous assignments and their attempts remain available in the archive. The old completion switch is available for archived assignments that predate submissions.
 
-Teachers can publish homework from a group's page and expand “Предыдущие задания” in the same glass card to see the three previous assignments, newest first.
+Teachers can publish homework and review submissions for current and archived assignments.
 
 ### Buns and rankings
 
@@ -30,7 +30,7 @@ Each group can use its own reward currency, with a custom emoji and name selecte
 
 ### Homework streaks
 
-Follow consistent homework completion through streaks. Teachers review students' homework completion and manage streaks, giving the group another way to see progress over time.
+Follow consistent homework completion through streaks. Accepted submissions preselect “Сделал” on the teacher’s streaks screen. The teacher confirms the marks to update streaks.
 
 ### Personal profiles
 
@@ -39,25 +39,3 @@ Make your profile recognizable with a name, username, photo, and short bio. User
 ### Account recovery
 
 If you forget your password, request a recovery code by email and use it to set a new password.
-
-## For students
-
-- Accept invitations and access your learning groups.
-- Find current homework and update your completion status.
-- Revisit older assignments in the archive.
-- Follow your Buns balance, group ranking, and homework streaks.
-- Keep your profile up to date.
-
-## For teachers
-
-- Create and personalize learning groups.
-- Invite students by username and manage group membership.
-- Publish homework and view previous assignments.
-- Adjust students' Buns balances.
-- Review homework completion and manage streaks.
-
-## Getting started
-
-1. Create an account and confirm your email address.
-2. Complete your profile with your name and username.
-3. As a student, share your username with your teacher and accept their group invitation. As a teacher, create a group and invite your students.

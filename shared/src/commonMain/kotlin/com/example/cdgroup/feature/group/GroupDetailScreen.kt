@@ -63,6 +63,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.cdgroup.feature.common.FullscreenPhotoViewer
 import com.example.cdgroup.feature.common.GroupRules
 import com.example.cdgroup.feature.common.PhotoActionMenu
+import com.example.cdgroup.feature.teacher.TeacherHomeworkEntry
+import com.example.cdgroup.feature.teacher.TeacherHomeworkReviewDialog
 import com.example.cdgroup.feature.teacher.TeacherHomeworkState
 import com.example.cdgroup.feature.teacher.TeacherHomeworkViewModel
 import com.example.cdgroup.feature.telegram.TelegramGroupSheet
@@ -120,6 +122,7 @@ fun GroupDetailScreen(
     val homeworkDraft = remember(groupId) { HomeworkDraft() }
     var showTelegram by remember(groupId) { mutableStateOf(false) }
     var showHomeworkEditor by remember(groupId) { mutableStateOf(false) }
+    var reviewAssignment by remember(groupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
     var homeworkPublished by remember(groupId) { mutableStateOf(false) }
     LaunchedEffect(groupId, homeworkPublished) {
         if (homeworkPublished) {
@@ -139,7 +142,7 @@ fun GroupDetailScreen(
         onAdjustBuns = viewModel::adjustBuns,
         onRetry = { viewModel.load(groupId) },
         onLoadBuns = { viewModel.loadBuns(groupId) },
-        onLoadStreaks = { viewModel.loadStreaks(groupId) },
+        onLoadStreaks = { viewModel.loadStreaks(groupId, isTeacher) },
         onParticipantClick = onParticipantClick,
         streaks = { bottomClearance, wide, onBackToGroup ->
             HomeworkStreaksScreen(
@@ -151,10 +154,10 @@ fun GroupDetailScreen(
                 onBack = onBackToGroup,
                 draft = homeworkDraft,
                 onRetryGroup = { viewModel.load(groupId) },
-                onRetryStreaks = { viewModel.loadStreaks(groupId) },
+                onRetryStreaks = { viewModel.loadStreaks(groupId, isTeacher) },
                 onParticipantClick = onParticipantClick,
-                onReview = { submissionId, marks, onSaved ->
-                    viewModel.reviewHomework(groupId, submissionId, marks, onSaved)
+                onReview = { submissionId, marks, suggestionIds, onSaved ->
+                    viewModel.reviewHomework(groupId, submissionId, marks, suggestionIds, onSaved)
                 },
                 onSetStreak = { studentId, score -> viewModel.setStreak(groupId, studentId, score) }
             )
@@ -162,7 +165,7 @@ fun GroupDetailScreen(
     ) { bottomClearance, wide ->
         GroupOverview(
             state = state,
-            fieldsVisible = photoMenu == null && viewingPhoto == null && !showHomeworkEditor,
+            fieldsVisible = photoMenu == null && viewingPhoto == null && !showHomeworkEditor && reviewAssignment == null,
             isTeacher = isTeacher,
             onBack = goBack,
             onParticipantClick = onParticipantClick,
@@ -176,6 +179,8 @@ fun GroupDetailScreen(
             homeworkPublished = homeworkPublished,
             homeworkState = homeworkState ?: TeacherHomeworkState(groupId = groupId, loading = true),
             onRefreshHomework = { onSuccess -> teacherHomeworkViewModel?.load(groupId, onSuccess) },
+            onLoadMoreHomework = { teacherHomeworkViewModel?.loadMore() },
+            onReviewHomework = { reviewAssignment = it },
             bottomClearance = bottomClearance,
             wide = wide,
             onRetry = { state.groupId?.let(viewModel::load) },
@@ -189,6 +194,15 @@ fun GroupDetailScreen(
             onClearRemoveError = viewModel::clearRemoveMemberError,
             onMemberRemove = viewModel::removeMember
         )
+    }
+    reviewAssignment?.let { assignment ->
+        if (isTeacher && teacherHomeworkViewModel != null) {
+            TeacherHomeworkReviewDialog(
+                groupId, assignment, teacherHomeworkViewModel,
+                onAccepted = { viewModel.loadStreaks(groupId, includeHomeworkSuggestions = true) },
+                onDismiss = { reviewAssignment = null }
+            )
+        }
     }
     if (isTeacher) {
         TelegramGroupSheet(
@@ -243,6 +257,8 @@ private fun GroupOverview(
     homeworkPublished: Boolean,
     homeworkState: TeacherHomeworkState,
     onRefreshHomework: (() -> Unit) -> Unit,
+    onLoadMoreHomework: () -> Unit,
+    onReviewHomework: (TeacherHomeworkEntry) -> Unit,
     bottomClearance: Dp,
     wide: Boolean,
     onRetry: () -> Unit,
@@ -442,6 +458,9 @@ private fun GroupOverview(
                             onCreate = onCreateHomework,
                             onRetry = onRetry,
                             onRefresh = onRefreshHomework,
+                            studentCount = state.members.count { !it.isTeacher },
+                            onLoadMore = onLoadMoreHomework,
+                            onReview = onReviewHomework,
                             modifier = Modifier.padding(top = OverviewSectionGap)
                         )
                     }

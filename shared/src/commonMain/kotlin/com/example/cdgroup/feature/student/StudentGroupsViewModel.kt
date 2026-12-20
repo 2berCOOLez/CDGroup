@@ -5,6 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.cdgroup.data.SessionViewModel
 import com.example.cdgroup.feature.group.Group
 import com.example.cdgroup.feature.group.GroupRepository
+import com.example.cdgroup.feature.group.HomeworkAssignmentKey
+import com.example.cdgroup.feature.group.HomeworkAttempt
+import com.example.cdgroup.feature.group.HomeworkReviewStatus
+import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlin.time.Instant
@@ -45,7 +50,8 @@ data class StudentHomework(
     val channelId: String?,
     val content: String,
     val attachmentNames: PersistentList<String>,
-    val dueAt: Instant? = null
+    val dueAt: Instant? = null,
+    val acceptsSubmissions: Boolean = false
 ) {
     val discordUrl: String?
         get() = if (guildId != null && channelId != null) {
@@ -60,14 +66,16 @@ data class StudentHomeworkGroup(
     val current: StudentHomework,
     val archiveCount: Long,
     val completed: Boolean,
-    val postedAt: Instant? = null
+    val postedAt: Instant? = null,
+    val attempt: HomeworkAttempt? = null
 )
 
 @Immutable
 data class ArchivedStudentHomework(
     val assignment: StudentHomework,
     val postedAt: Instant?,
-    val completed: Boolean?
+    val completed: Boolean?,
+    val attempt: HomeworkAttempt? = null
 )
 
 @Immutable
@@ -93,15 +101,20 @@ internal data class HomeworkRow(
     @SerialName("archive_count") val archiveCount: Long = 0,
     @SerialName("posted_at") val postedAt: String? = null,
     @SerialName("due_at") val dueAt: String? = null,
-    val completed: Boolean? = null
+    val completed: Boolean? = null,
+    @SerialName("accepts_submissions") val acceptsSubmissions: Boolean = false,
+    val attempt: HomeworkAttempt? = null
 ) {
-    fun assignment() = StudentHomework(messageId, guildId, channelId, content, attachmentNames.toPersistentList(), dueAt?.let(Instant::parse))
+    fun assignment() = StudentHomework(
+        messageId, guildId, channelId, content, attachmentNames.toPersistentList(),
+        dueAt?.let(Instant::parse), acceptsSubmissions
+    )
 
-    fun archivedAssignment() = ArchivedStudentHomework(assignment(), postedAt?.let(Instant::parse), completed)
+    fun archivedAssignment() = ArchivedStudentHomework(assignment(), postedAt?.let(Instant::parse), completed, attempt)
 
     fun group() = StudentHomeworkGroup(
         checkNotNull(groupId), checkNotNull(groupName), assignment(), archiveCount, completed == true,
-        postedAt?.let(Instant::parse)
+        postedAt?.let(Instant::parse), attempt
     )
 }
 
@@ -115,8 +128,9 @@ data class StudentGroupsState(
     val homeworkLoading: Boolean = false,
     val homeworkError: Boolean = false,
     val homeworkArchive: StudentHomeworkArchive? = null,
-    val savingHomeworkGroupId: String? = null,
-    val homeworkStatusErrorGroupId: String? = null,
+    val savingHomework: HomeworkAssignmentKey? = null,
+    val homeworkStatusErrorKey: HomeworkAssignmentKey? = null,
+    val homeworkStatusError: String? = null,
     val loading: Boolean = true,
     val respondingId: String? = null,
     val invitationError: InvitationResponseError? = null,
@@ -135,6 +149,9 @@ class StudentGroupsViewModel(
     private var homeworkJob: Job? = null
     private var archiveJob: Job? = null
     private var homeworkStatusJob: Job? = null
+    private val submissions = HomeworkSubmissionRepository(client)
+
+    internal suspend fun homeworkAttempts(key: HomeworkAssignmentKey): List<HomeworkAttempt> = submissions.history(key)
 
     fun load(onSuccess: (() -> Unit)? = null) {
         loadJob?.cancel()
@@ -164,11 +181,11 @@ class StudentGroupsViewModel(
         mutableState.value = mutableState.value.copy(homeworkLoading = true, homeworkError = false)
         homeworkJob = dataScope.launch {
             try {
-                val groups = client.postgrest.rpc("get_student_homework_with_deadlines").decodeList<HomeworkRow>()
+                val groups = client.postgrest.rpc("get_student_homework_for_submission").decodeList<HomeworkRow>()
                 mutableState.value = mutableState.value.copy(
                     homework = groups.map(HomeworkRow::group).toPersistentList(),
                     homeworkLoading = false,
-                    homeworkStatusErrorGroupId = null
+                    homeworkStatusErrorKey = null, homeworkStatusError = null
                 )
                 onSuccess?.invoke()
             } catch (cause: CancellationException) {
@@ -193,20 +210,20 @@ class StudentGroupsViewModel(
 
     fun loadMoreHomeworkArchive() {
         val snapshot = mutableState.value.homeworkArchive ?: return
-        if (snapshot.loading || !snapshot.hasMore) return
+        if (snapshot.loading || !snapshot.hasMore || homeworkStatusJob?.isActive == true) return
         mutableState.value = mutableState.value.copy(homeworkArchive = snapshot.copy(loading = true, error = false))
         archiveJob = dataScope.launch {
             try {
-                val page = client.postgrest.rpc("get_student_homework_archive", buildJsonObject {
+                val page = client.postgrest.rpc("get_student_homework_archive_for_submission", buildJsonObject {
                     put("p_group_id", snapshot.groupId)
                     put("p_before_message_id", snapshot.beforeMessageId)
                 }).decodeList<HomeworkRow>()
-                val assignments = page.map(HomeworkRow::archivedAssignment)
+                val assignments = page.take(30).map(HomeworkRow::archivedAssignment)
                 mutableState.value = mutableState.value.copy(
                     homeworkArchive = snapshot.copy(
                         assignments = snapshot.assignments.addAll(assignments),
                         beforeMessageId = assignments.lastOrNull()?.assignment?.messageId ?: snapshot.beforeMessageId,
-                        hasMore = page.isNotEmpty(),
+                        hasMore = page.size > assignments.size,
                         error = false
                     )
                 )
@@ -218,45 +235,95 @@ class StudentGroupsViewModel(
         }
     }
 
-    fun setHomeworkDone(group: StudentHomeworkGroup, done: Boolean) {
-        val snapshot = mutableState.value
-        if (snapshot.homeworkLoading || snapshot.savingHomeworkGroupId != null || group.completed == done) return
-        val index = snapshot.homework.indexOf(group)
-        if (index < 0) return
-        mutableState.value = snapshot.copy(
-            homework = snapshot.homework.set(index, group.copy(completed = done)),
-            savingHomeworkGroupId = group.id,
-            homeworkStatusErrorGroupId = null
+    internal fun saveHomeworkAnswer(
+        key: HomeworkAssignmentKey,
+        attempt: HomeworkAttempt?,
+        requestId: String,
+        answer: String,
+        url: String,
+        onSaved: () -> Unit
+    ) {
+        updateHomework(key) {
+            try {
+                val saved = if (attempt?.status == HomeworkReviewStatus.Pending) {
+                    submissions.edit(attempt, answer, url)
+                } else {
+                    submissions.submit(key, requestId, attempt?.id, answer, url)
+                }
+                updateHomeworkAttempt(key, saved)
+                onSaved()
+            } catch (cause: PostgrestRestException) {
+                if (cause.code != "PT409") throw cause
+                val latest = submissions.history(key).firstOrNull()
+                updateHomeworkAttempt(key, latest)
+                mutableState.value = mutableState.value.copy(
+                    homeworkStatusErrorKey = key,
+                    homeworkStatusError = "Работа изменилась. Закрой форму и открой актуальный ответ."
+                )
+            }
+        }
+    }
+
+    private fun updateHomeworkAttempt(key: HomeworkAssignmentKey, attempt: HomeworkAttempt?) {
+        val current = mutableState.value
+        val archive = current.homeworkArchive
+        mutableState.value = current.copy(
+            homework = current.homework.map { group ->
+                if (group.id == key.groupId && group.current.messageId == key.messageId) group.copy(attempt = attempt)
+                else group
+            }.toPersistentList(),
+            homeworkArchive = if (archive?.groupId == key.groupId) archive.copy(
+                assignments = archive.assignments.map { item ->
+                    if (item.assignment.messageId == key.messageId) item.copy(attempt = attempt) else item
+                }.toPersistentList()
+            ) else archive
+        )
+    }
+
+    internal fun clearHomeworkActionError(key: HomeworkAssignmentKey) {
+        val current = mutableState.value
+        if (current.homeworkStatusErrorKey == key) mutableState.value = current.copy(
+            homeworkStatusErrorKey = null, homeworkStatusError = null
+        )
+    }
+
+    internal fun setArchivedHomeworkDone(groupId: String, item: ArchivedStudentHomework, done: Boolean) {
+        if (item.assignment.acceptsSubmissions) return
+        val messageId = item.assignment.messageId
+        updateHomework(HomeworkAssignmentKey(groupId, messageId)) {
+            client.postgrest.rpc("set_student_homework_done", buildJsonObject {
+                put("p_group_id", groupId)
+                put("p_message_id", messageId)
+                put("p_done", done)
+            })
+            val current = mutableState.value
+            val archive = current.homeworkArchive?.takeIf { it.groupId == groupId } ?: return@updateHomework
+            mutableState.value = current.copy(homeworkArchive = archive.copy(
+                assignments = archive.assignments.map {
+                    if (it.assignment.messageId == messageId) it.copy(completed = done) else it
+                }.toPersistentList()
+            ))
+        }
+    }
+
+    private fun updateHomework(key: HomeworkAssignmentKey, action: suspend () -> Unit) {
+        if (homeworkStatusJob?.isActive == true || homeworkJob?.isActive == true || archiveJob?.isActive == true) return
+        mutableState.value = mutableState.value.copy(
+            savingHomework = key,
+            homeworkStatusErrorKey = null, homeworkStatusError = null
         )
         homeworkStatusJob = dataScope.launch {
             try {
-                client.postgrest.rpc("set_student_homework_done", buildJsonObject {
-                    put("p_group_id", group.id)
-                    put("p_message_id", group.current.messageId)
-                    put("p_done", done)
-                })
-                val refreshed = client.postgrest.rpc("get_student_homework_with_deadlines").decodeList<HomeworkRow>()
-                mutableState.value = mutableState.value.copy(
-                    homework = refreshed.map(HomeworkRow::group).toPersistentList(),
-                    savingHomeworkGroupId = null
-                )
+                action()
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
-                val current = mutableState.value
-                val failedIndex = current.homework.indexOfFirst {
-                    it.id == group.id && it.current.messageId == group.current.messageId
-                }
-                val restored = if (failedIndex >= 0) {
-                    current.homework.set(failedIndex, current.homework[failedIndex].copy(completed = group.completed))
-                } else {
-                    current.homework
-                }
-                mutableState.value = current.copy(
-                    homework = restored,
-                    savingHomeworkGroupId = null,
-                    homeworkStatusErrorGroupId = group.id
+                mutableState.value = mutableState.value.copy(
+                    homeworkStatusErrorKey = key,
+                    homeworkStatusError = "Не удалось сохранить. Попробуй ещё раз."
                 )
+            } finally {
+                mutableState.value = mutableState.value.copy(savingHomework = null)
             }
         }
     }

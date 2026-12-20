@@ -7,13 +7,16 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.key
-import kotlinx.collections.immutable.PersistentList
 import com.example.cdgroup.feature.teacher.TeacherHomeworkEntry
 import com.example.cdgroup.feature.student.prepareHomeworkPresentation
 import kotlinx.datetime.TimeZone
@@ -53,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.feature.common.GroupRules
@@ -90,6 +94,9 @@ internal fun GroupHomeworkSection(
     onCreate: () -> Unit,
     onRetry: () -> Unit,
     onRefresh: (() -> Unit) -> Unit,
+    studentCount: Int,
+    onLoadMore: () -> Unit,
+    onReview: (TeacherHomeworkEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -138,7 +145,23 @@ internal fun GroupHomeworkSection(
                     }
                     HomeworkContent(
                         homework.current.assignment, postedAt = homework.current.postedAt,
-                        compactDiscord = true, current = true, showDeadline = homework.groupId == null
+                        compactDiscord = true, current = true, showDeadline = false,
+                        afterDetails = {
+                            val assignment = homework.current.assignment
+                            val groupId = homework.groupId
+                            if (groupId != null) {
+                                key(groupId, assignment.messageId) {
+                                    HomeworkDeadlineControl(groupId, assignment.messageId, assignment.dueAt) { onRefresh {} }
+                                }
+                            } else {
+                                assignment.dueAt?.let {
+                                    Text("До ${formatHomeworkDeadline(it)} (МСК)", color = GlassMuted, fontSize = 13.sp)
+                                }
+                            }
+                            if (assignment.acceptsSubmissions) {
+                                HomeworkReviewButton(homework.current, studentCount, onReview, fullWidth = true)
+                            }
+                        }
                     )
                 }
                 if (homework.error) {
@@ -146,15 +169,9 @@ internal fun GroupHomeworkSection(
                         Text("Не удалось обновить задания. Повторить", color = GlassAccent)
                     }
                 }
-                homework.groupId?.let { groupId ->
-                    val assignment = homework.current.assignment
-                    key(groupId, assignment.messageId) {
-                        HomeworkDeadlineControl(groupId, assignment.messageId, assignment.dueAt) { onRefresh {} }
-                    }
-                }
                 if (homework.archive.isNotEmpty()) {
                     HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
-                    key(homework.groupId) { PreviousHomework(homework.archive) }
+                    key(homework.groupId) { PreviousHomework(homework, studentCount, onLoadMore, onReview) }
                 }
             }
         }
@@ -162,7 +179,13 @@ internal fun GroupHomeworkSection(
 }
 
 @Composable
-private fun PreviousHomework(archive: PersistentList<TeacherHomeworkEntry>) {
+private fun PreviousHomework(
+    homework: TeacherHomeworkState,
+    studentCount: Int,
+    onLoadMore: () -> Unit,
+    onReview: (TeacherHomeworkEntry) -> Unit
+) {
+    val archive = homework.archive
     var expanded by rememberSaveable { mutableStateOf(false) }
     val rotation = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -171,9 +194,10 @@ private fun PreviousHomework(archive: PersistentList<TeacherHomeworkEntry>) {
     )
     val timeZone = TimeZone.currentSystemDefault()
     // Retain parsed links and formatted dates while AnimatedVisibility disposes hidden content.
-    val presentations = remember(archive, timeZone) {
-        archive.take(3).map { entry ->
-            entry to prepareHomeworkPresentation(entry.assignment, entry.postedAt, timeZone)
+    val accent = GlassAccent
+    val presentations = remember(archive, timeZone, accent) {
+        archive.map { entry ->
+            entry to prepareHomeworkPresentation(entry.assignment, entry.postedAt, timeZone, accent)
         }
     }
     // Keep spacing inside AnimatedVisibility so it collapses along with the content.
@@ -206,10 +230,56 @@ private fun PreviousHomework(archive: PersistentList<TeacherHomeworkEntry>) {
                             entry.assignment, postedAt = entry.postedAt, compactDiscord = true,
                             presentation = presentation
                         )
+                        if (entry.assignment.acceptsSubmissions) HomeworkReviewButton(entry, studentCount, onReview)
                     }
                 }
+                if (homework.archiveHasMore) HomeworkWorkButton(
+                    when {
+                        homework.archiveLoading -> "Загружаем…"
+                        homework.archiveError -> "Повторить загрузку"
+                        else -> "Показать ещё"
+                    },
+                    onClick = onLoadMore,
+                    enabled = !homework.loading && !homework.archiveLoading
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun HomeworkReviewButton(
+    entry: TeacherHomeworkEntry,
+    studentCount: Int,
+    onReview: (TeacherHomeworkEntry) -> Unit,
+    fullWidth: Boolean = false
+) {
+    val label = "Работы учеников · ${entry.submitted} из $studentCount"
+    if (!fullWidth) {
+        HomeworkWorkButton(label, onClick = { onReview(entry) })
+        return
+    }
+
+    val colors = LocalAppColors.current
+    val accent = colors.accentBlue
+    RoundedButton(
+        onClick = { onReview(entry) },
+        modifier = Modifier.fillMaxWidth().height(46.dp),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = accent.copy(alpha = 0.14f),
+            contentColor = if (colors.isDark) Color(0xFF93C5FD) else accent
+        ),
+        contentPadding = PaddingValues(horizontal = 12.dp)
+    ) {
+        Icon(Icons.AutoMirrored.Rounded.List, null, Modifier.size(20.dp))
+        Text(
+            label, Modifier.weight(1f).padding(horizontal = 8.dp),
+            fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.size(20.dp))
     }
 }
 
@@ -247,7 +317,11 @@ internal fun GroupHomeworkEditor(
         }
     }
     if (choosingDeadline) {
-        HomeworkDeadlineDialog(deadline, onDismiss = { choosingDeadline = false }) {
+        HomeworkDeadlineDialog(
+            deadline,
+            onDismiss = { choosingDeadline = false },
+            canClear = deadline != null
+        ) {
             updateDeadline(it)
             choosingDeadline = false
         }

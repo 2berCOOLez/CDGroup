@@ -23,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -37,6 +40,7 @@ import com.example.cdgroup.ui.components.RoundedButton
 import kotlin.uuid.Uuid
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,6 +53,7 @@ private val HomeworkSwitchColorAnimation = tween<Color>(durationMillis = 240, ea
 @Stable
 internal class HomeworkDraft {
     var marks by mutableStateOf(persistentMapOf<String, Boolean>())
+    var skippedSuggestions by mutableStateOf(persistentSetOf<String>())
     var submissionId by mutableStateOf(Uuid.random().toString())
 }
 
@@ -64,7 +69,7 @@ internal fun HomeworkStreaksScreen(
     onRetryGroup: () -> Unit,
     onRetryStreaks: () -> Unit,
     onParticipantClick: (String) -> Unit,
-    onReview: (String, Map<String, Boolean>, () -> Unit) -> Unit,
+    onReview: (String, Map<String, Boolean>, List<String>, () -> Unit) -> Unit,
     onSetStreak: (String, Int) -> Unit
 ) {
     val groupReady = state.isReadyFor(groupId)
@@ -72,9 +77,15 @@ internal fun HomeworkStreaksScreen(
     val streaks = state.streaks.takeIf { groupReady }
     val loadingStreaks = streaks == null && state.streakError == null
     val rankedStudents = streaks?.scores?.keys
-    LaunchedEffect(rankedStudents) {
+    val suggestions = streaks?.suggestions.orEmpty().filter { isTeacher && it.studentId in rankedStudents.orEmpty() }
+    val suggestedStudents = suggestions.map { it.studentId }.toSet()
+    val marks = remember(suggestedStudents, draft.marks, draft.skippedSuggestions) {
+        (suggestedStudents - draft.skippedSuggestions).associateWith { true } + draft.marks
+    }
+    LaunchedEffect(rankedStudents, suggestedStudents) {
         if (rankedStudents != null) {
             draft.marks = draft.marks.mutate { it.keys.retainAll(rankedStudents) }
+            draft.skippedSuggestions = draft.skippedSuggestions.removeAll(draft.skippedSuggestions - suggestedStudents)
         }
     }
     val places = streaks?.places
@@ -96,11 +107,11 @@ internal fun HomeworkStreaksScreen(
     var highlightedStudentId by remember { mutableStateOf<String?>(null) }
     var highlightJob by remember { mutableStateOf<Job?>(null) }
     val total = rankedStudents?.size ?: 0
-    val marked = rankedStudents.orEmpty().count { it in draft.marks }
-    val allMarked = rankedStudents != null && draft.marks.keys == rankedStudents
+    val marked = rankedStudents.orEmpty().count { it in marks }
+    val allMarked = rankedStudents != null && marks.keys == rankedStudents
     val showLoading = !groupReady || loadingStreaks || state.streakBusy
     val showError = groupReady && state.streakError != null
-    val firstUnmarked = students.indexOfFirst { it.userId in rankedStudents.orEmpty() && it.userId !in draft.marks }
+    val firstUnmarked = students.indexOfFirst { it.userId in rankedStudents.orEmpty() && it.userId !in marks }
     Box(if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().statusBarsPadding()) {
         LazyColumn(
             if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
@@ -169,9 +180,7 @@ internal fun HomeworkStreaksScreen(
                 if (students.isEmpty()) item(key = "empty", contentType = "empty") { Text(if (isTeacher) "В группе пока нет учеников" else "Твой стрик пока недоступен") }
                 items(students, key = { "student:${it.userId}" }, contentType = { "streak" }) { student ->
                     val score = streaks.scores[student.userId]
-                    val mark by remember(student.userId) {
-                        derivedStateOf(structuralEqualityPolicy()) { draft.marks[student.userId] }
-                    }
+                    val mark = marks[student.userId]
                     val highlightColor by animateColorAsState(
                         targetValue = if (isTeacher && highlightedStudentId == student.userId) {
                             Color(0xFF64748B).copy(alpha = 0.16f)
@@ -195,6 +204,9 @@ internal fun HomeworkStreaksScreen(
                         highlightColor = highlightColor
                     ) {
                         if (isTeacher) {
+                            if (student.userId in suggestedStudents && mark == true && student.userId !in draft.marks) {
+                                Text("Работа принята", color = colors.successText, fontSize = 12.sp)
+                            }
                             Row(
                                 Modifier.fillMaxWidth().height(IntrinsicSize.Min)
                                     .clip(HomeworkSwitchShape)
@@ -219,10 +231,11 @@ internal fun HomeworkStreaksScreen(
                                             .background(backgroundColor)
                                             .selectable(selected, enabled = !state.streakBusy, role = Role.RadioButton) {
                                                 haptics.play(HapticCue.Selection)
-                                                draft.marks = if (draft.marks[student.userId] == done) {
-                                                    draft.marks.remove(student.userId)
+                                                if (mark == done) {
+                                                    draft.marks = draft.marks.remove(student.userId)
+                                                    draft.skippedSuggestions = draft.skippedSuggestions.add(student.userId)
                                                 } else {
-                                                    draft.marks.put(student.userId, done)
+                                                    draft.marks = draft.marks.put(student.userId, done)
                                                 }
                                             }.padding(horizontal = 8.dp, vertical = 10.dp),
                                         contentAlignment = Alignment.Center
@@ -255,9 +268,10 @@ internal fun HomeworkStreaksScreen(
                                         }
                                     }
                                 } else if (allMarked && !state.streakBusy && state.streakError == null) {
-                                    onReview(draft.submissionId, draft.marks) {
+                                    onReview(draft.submissionId, marks, suggestions.map { it.id }) {
                                         haptics.play(HapticCue.Success)
                                         draft.marks = persistentMapOf()
+                                        draft.skippedSuggestions = persistentSetOf()
                                         draft.submissionId = Uuid.random().toString()
                                     }
                                 }
@@ -331,7 +345,20 @@ private fun HomeworkInstructionsTooltip() {
                 if (tooltipState.isVisible) tooltipState.dismiss()
                 else scope.launch { tooltipState.show() }
             },
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier
+                .size(32.dp)
+                .pointerInput(tooltipState) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.type == PointerEventType.Exit &&
+                                event.changes.any { it.type == PointerType.Mouse }
+                            ) {
+                                tooltipState.dismiss()
+                            }
+                        }
+                    }
+                }
         ) {
             Icon(
                 Icons.Outlined.Info,

@@ -9,6 +9,7 @@ import com.example.cdgroup.feature.common.firstCurrencySymbol
 import com.example.cdgroup.platform.Photo
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.storage.storage
@@ -33,8 +34,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 @Serializable
@@ -58,7 +61,15 @@ private data class RankedBunBalance(
 @Immutable
 data class HomeworkStreaks(
     val scores: PersistentMap<String, Int>,
-    val places: PersistentMap<String, Int>
+    val places: PersistentMap<String, Int>,
+    val suggestions: PersistentList<HomeworkStreakSuggestion> = persistentListOf()
+)
+
+@Serializable
+@Immutable
+data class HomeworkStreakSuggestion(
+    val id: String,
+    @SerialName("student_id") val studentId: String
 )
 
 @Serializable
@@ -153,7 +164,8 @@ class GroupDetailViewModel(
         }
     }
 
-    fun loadStreaks(groupId: String) = updateStreaks(groupId)
+    fun loadStreaks(groupId: String, includeHomeworkSuggestions: Boolean) =
+        updateStreaks(groupId, includeHomeworkSuggestions)
 
     fun clearHomeworkPublishError() {
         mutableState.value = mutableState.value.copy(homeworkPublishError = false)
@@ -194,17 +206,20 @@ class GroupDetailViewModel(
         }
     }
 
-    fun reviewHomework(groupId: String, submissionId: String, marks: Map<String, Boolean>, onSaved: () -> Unit) =
-        updateStreaks(groupId) {
-            client.postgrest.rpc("submit_group_homework", buildJsonObject {
-                put("p_group_id", groupId)
-                put("p_submission_id", submissionId)
-                putJsonObject("p_marks") { marks.forEach { (id, done) -> put(id, done) } }
-            })
-            onSaved()
-        }
+    fun reviewHomework(
+        groupId: String, submissionId: String, marks: Map<String, Boolean>,
+        suggestionIds: List<String>, onSaved: () -> Unit
+    ) = updateStreaks(groupId, includeHomeworkSuggestions = true) {
+        client.postgrest.rpc("submit_group_homework_with_suggestions", buildJsonObject {
+            put("p_group_id", groupId)
+            put("p_submission_id", submissionId)
+            putJsonObject("p_marks") { marks.forEach { (id, done) -> put(id, done) } }
+            putJsonArray("p_attempt_ids") { suggestionIds.forEach { add(JsonPrimitive(it)) } }
+        })
+        onSaved()
+    }
 
-    fun setStreak(groupId: String, studentId: String, value: Int) = updateStreaks(groupId) {
+    fun setStreak(groupId: String, studentId: String, value: Int) = updateStreaks(groupId, includeHomeworkSuggestions = true) {
         client.postgrest.rpc("set_group_homework_streak", buildJsonObject {
             put("p_group_id", groupId)
             put("p_student_id", studentId)
@@ -212,7 +227,9 @@ class GroupDetailViewModel(
         })
     }
 
-    private fun updateStreaks(groupId: String, change: (suspend () -> Unit)? = null) {
+    private fun updateStreaks(
+        groupId: String, includeHomeworkSuggestions: Boolean, change: (suspend () -> Unit)? = null
+    ) {
         val snapshot = currentState()
         if (!snapshot.isReadyFor(groupId) || snapshot.streakBusy) return
         val version = groupLoadVersion
@@ -222,25 +239,38 @@ class GroupDetailViewModel(
             try {
                 change?.invoke()
                 changeSaved = change != null
-                val ranking = client.postgrest.rpc("get_group_streak_ranking", buildJsonObject {
-                    put("p_group_id", groupId)
-                }).decodeList<RankedStreak>()
-                val streaks = HomeworkStreaks(
-                    scores = ranking.mapNotNull { row -> row.score?.let { row.studentId to it } }.toMap().toPersistentMap(),
-                    places = ranking.associate { it.studentId to it.place }.toPersistentMap()
-                )
+                val streaks = coroutineScope {
+                    val ranking = async {
+                        client.postgrest.rpc("get_group_streak_ranking", buildJsonObject {
+                            put("p_group_id", groupId)
+                        }).decodeList<RankedStreak>()
+                    }
+                    val suggestions = if (includeHomeworkSuggestions) {
+                        client.postgrest.rpc("get_group_streak_homework_suggestions", buildJsonObject {
+                            put("p_group_id", groupId)
+                        }).decodeList<HomeworkStreakSuggestion>()
+                    } else emptyList()
+                    val rows = ranking.await()
+                    HomeworkStreaks(
+                        scores = rows.mapNotNull { row -> row.score?.let { row.studentId to it } }.toMap().toPersistentMap(),
+                        places = rows.associate { it.studentId to it.place }.toPersistentMap(),
+                        suggestions = suggestions.toPersistentList()
+                    )
+                }
                 val current = mutableState.value
                 if (version == groupLoadVersion) {
                     mutableState.value = current.copy(streaks = streaks, streakBusy = false)
                 }
             } catch (cause: CancellationException) {
                 throw cause
-            } catch (_: Exception) {
+            } catch (cause: Exception) {
                 val current = mutableState.value
                 if (version == groupLoadVersion) mutableState.value = current.copy(
                     streakBusy = false,
                     streakError = when {
                         changeSaved -> "Изменение сохранено, но не удалось обновить стрики. Повтори загрузку"
+                        (cause as? PostgrestRestException)?.code == "PT409" ->
+                            "Отметки уже изменились. Обнови стрики перед сохранением."
                         change == null -> "Не удалось загрузить стрики"
                         else -> "Не удалось сохранить изменение. Попробуй ещё раз"
                     }

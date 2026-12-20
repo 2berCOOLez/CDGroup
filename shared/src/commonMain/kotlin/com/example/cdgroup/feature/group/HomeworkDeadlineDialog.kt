@@ -1,13 +1,15 @@
 package com.example.cdgroup.feature.group
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -17,25 +19,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CalendarLocale
-import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.DatePickerFormatter
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
-import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +51,6 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.UtcOffset
-import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -77,25 +69,6 @@ private val DeadlineOffsetChoices = (listOf(MoscowOffsetMinutes, 0) + DeadlineOf
 private fun formatDeadlineOffset(minutes: Int): String =
     if (minutes == 0) "UTC" else "UTC${UtcOffset(minutes = minutes)}"
 
-private fun calendarDate(utcMillis: Long): LocalDate =
-    Instant.fromEpochMilliseconds(utcMillis).toLocalDateTime(TimeZone.UTC).date
-
-@OptIn(ExperimentalMaterial3Api::class)
-private object HomeworkCalendarFormatter : DatePickerFormatter {
-    private val months = listOf(
-        "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
-    )
-
-    // Material passes UTC calendar dates, which must not shift with the browser's time zone.
-    override fun formatMonthYear(monthMillis: Long?, locale: CalendarLocale): String? =
-        monthMillis?.let(::calendarDate)?.let { "${months[it.month.ordinal]} ${it.year}" }
-
-    override fun formatDate(dateMillis: Long?, locale: CalendarLocale, forContentDescription: Boolean): String? =
-        dateMillis?.let(::calendarDate)?.formatHomeworkDate()
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeworkDeadlineDialog(
     deadline: Instant?,
@@ -106,25 +79,17 @@ internal fun HomeworkDeadlineDialog(
     onConfirm: (Instant?) -> Unit
 ) {
     val colors = LocalAppColors.current
-    val accentText = if (colors.isDark) colors.backgroundBase else Color.White
     val openedAt = remember { Clock.System.now() }
     var offsetMinutes by rememberSaveable { mutableStateOf(MoscowOffsetMinutes) }
     val timeZone = remember(offsetMinutes) { FixedOffsetTimeZone(UtcOffset(minutes = offsetMinutes)) }
     val firstDay = remember(openedAt, timeZone) {
-        openedAt.toLocalDateTime(timeZone).date.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+        openedAt.toLocalDateTime(timeZone).date
     }
     val existing = deadline?.takeIf { it > openedAt }?.toLocalDateTime(HomeworkTimeZone)
     val startingTime = existing ?: (openedAt + 1.hours).toLocalDateTime(HomeworkTimeZone)
-    val selectableDays = remember(firstDay) {
-        object : SelectableDates {
-            override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= firstDay
-        }
-    }
-    val date = rememberDatePickerState(
-        initialSelectedDateMillis = existing?.date?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds(),
-        initialDisplayedMonthMillis = existing?.date?.atStartOfDayIn(TimeZone.UTC)?.toEpochMilliseconds() ?: firstDay,
-        selectableDates = selectableDays
-    )
+    var selectedDate by rememberSaveable { mutableStateOf(existing?.date?.toString()) }
+    var displayedMonth by rememberSaveable { mutableStateOf((existing?.date ?: firstDay).toString()) }
+    var showDial by rememberSaveable { mutableStateOf(false) }
     var hourInput by rememberSaveable { mutableStateOf(startingTime.hour.clockDigits()) }
     var minuteInput by rememberSaveable { mutableStateOf(startingTime.minute.clockDigits()) }
     var choosingTime by rememberSaveable { mutableStateOf(false) }
@@ -132,8 +97,7 @@ internal fun HomeworkDeadlineDialog(
     var validationTime by remember { mutableStateOf(openedAt) }
     val hour = hourInput.toIntOrNull()?.takeIf { it in 0..23 }
     val minute = minuteInput.toIntOrNull()?.takeIf { it in 0..59 }
-    // The calendar encodes the selected day at UTC midnight, independent of the selected time zone.
-    val chosenDate = date.selectedDateMillis?.let(::calendarDate)
+    val chosenDate = selectedDate?.let { LocalDate.parse(it) }
     val chosenDeadline = if (chosenDate != null && hour != null && minute != null) {
         LocalDateTime(chosenDate, LocalTime(hour, minute)).toInstant(timeZone)
     } else {
@@ -164,18 +128,35 @@ internal fun HomeworkDeadlineDialog(
                 return@GlassDialog
             }
             Column(Modifier.fillMaxWidth().verticalScroll(scroll)) {
-                Column(
-                    Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 20.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        if (choosingTime) "Выбери время" else "Выбери дату",
-                        color = colors.primaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        if (choosingTime && chosenDate != null) chosenDate.formatHomeworkDate() else "Срок сдачи",
-                        color = colors.secondaryText, fontSize = 13.sp
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (choosingTime) "Выбери время" else "Выбери дату",
+                            color = colors.primaryText, fontSize = 22.sp, fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            if (choosingTime && chosenDate != null) chosenDate.formatHomeworkDate() else "Срок сдачи",
+                            color = colors.secondaryText, fontSize = 13.sp
+                        )
+                    }
+                    if (choosingTime) {
+                        DeadlineRoundButton(
+                            size = 38.dp, enabled = !busy, onClick = { showDial = !showDial }
+                        ) {
+                            DeadlineTimeModeIcon(showDial)
+                        }
+                    } else if (canClear && deadline != null) {
+                        DeadlineRoundButton(
+                            size = 38.dp, enabled = !busy, onClick = { onConfirm(null) },
+                            tint = if (colors.isDark) Color(0xFFFFAEA8) else Color(0xFF9D3735)
+                        ) {
+                            Icon(Icons.Rounded.Delete, "Убрать срок", Modifier.size(20.dp))
+                        }
+                    }
                 }
                 if (!choosingTime) {
                     DeadlineTimeZoneSelector(
@@ -185,7 +166,14 @@ internal fun HomeworkDeadlineDialog(
                 }
                 if (choosingTime) {
                     if (!busy) {
-                        HomeworkDeadlineTimeInput(
+                        if (showDial) {
+                            DeadlineClockDial(
+                                hour, minute,
+                                onHourChange = { hourInput = it.clockDigits() },
+                                onMinuteChange = { minuteInput = it.clockDigits() },
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 6.dp)
+                            )
+                        } else HomeworkDeadlineTimeInput(
                             hour = hourInput, minute = minuteInput,
                             onHourChange = { hourInput = it }, onMinuteChange = { minuteInput = it },
                             onHourBlur = { if (hourInput.length == 1) hourInput = "0$hourInput" },
@@ -198,39 +186,18 @@ internal fun HomeworkDeadlineDialog(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                     )
                 } else if (!busy) {
-                    BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val dayTarget = if (maxWidth < 360.dp) 40.dp else 48.dp
-                        CompositionLocalProvider(
-                            LocalMinimumInteractiveComponentSize provides dayTarget,
-                            LocalContentColor provides colors.primaryText
-                        ) {
-                            DatePicker(
-                                state = date, modifier = Modifier.fillMaxWidth(),
-                                dateFormatter = HomeworkCalendarFormatter,
-                                title = null, headline = null, showModeToggle = false,
-                                colors = DatePickerDefaults.colors(
-                                    containerColor = Color.Transparent,
-                                    weekdayContentColor = colors.secondaryText,
-                                    navigationContentColor = colors.primaryText,
-                                    yearContentColor = colors.primaryText,
-                                    currentYearContentColor = colors.accentBlue,
-                                    selectedYearContentColor = accentText,
-                                    selectedYearContainerColor = colors.accentBlue,
-                                    dayContentColor = colors.primaryText,
-                                    disabledDayContentColor = colors.secondaryText.copy(alpha = 0.45f),
-                                    selectedDayContentColor = accentText,
-                                    selectedDayContainerColor = colors.accentBlue,
-                                    todayContentColor = colors.accentBlue,
-                                    todayDateBorderColor = colors.accentBlue,
-                                    dividerColor = colors.cardBorder
-                                )
-                            )
-                        }
-                    }
+                    DeadlineCalendar(
+                        firstDay = firstDay,
+                        displayedDate = LocalDate.parse(displayedMonth),
+                        selectedDate = chosenDate,
+                        onMonthChange = { displayedMonth = it.toString() },
+                        onDateChange = { selectedDate = it.toString() },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
 
                 Column(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                    Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val message = when {
@@ -242,26 +209,33 @@ internal fun HomeworkDeadlineDialog(
                     message?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        TextButton(
+                        Button(
+                            modifier = Modifier.weight(1f).height(48.dp),
                             enabled = !busy,
                             onClick = { if (choosingTime) choosingTime = false else requestDismiss() },
-                            colors = ButtonDefaults.textButtonColors(contentColor = colors.secondaryText)
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, colors.cardBorder),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.subtleFill, contentColor = colors.primaryText
+                            )
                         ) {
                             Text(if (choosingTime) "Назад" else "Отмена")
                         }
                         Button(
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp),
                             enabled = !busy && if (choosingTime) chosenDeadline != null && !expired
-                                else (date.selectedDateMillis ?: Long.MIN_VALUE) >= firstDay,
+                                else chosenDate != null && chosenDate >= firstDay,
                             onClick = {
                                 validationTime = Clock.System.now()
                                 if (!choosingTime) choosingTime = true
                                 else if (chosenDeadline != null && chosenDeadline > validationTime) onConfirm(chosenDeadline)
                             },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accentBlue, contentColor = accentText,
+                                containerColor = colors.accentBlue, contentColor = Color.White,
                                 disabledContainerColor = colors.subtleFill, disabledContentColor = colors.secondaryText
                             )
                         ) {
@@ -270,17 +244,10 @@ internal fun HomeworkDeadlineDialog(
                                     busy -> "Сохраняем…"
                                     choosingTime -> "Готово"
                                     else -> "Выбрать время"
-                                }
+                                },
+                                fontWeight = FontWeight.Bold
                             )
                         }
-                    }
-                    if (canClear && !choosingTime && !busy) {
-                        TextButton(
-                            onClick = { onConfirm(null) },
-                            modifier = Modifier.align(Alignment.End),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) { Text("Убрать срок") }
                     }
                 }
             }

@@ -1,21 +1,37 @@
 package com.example.cdgroup.feature.teacher
 
 import androidx.compose.runtime.Immutable
+import com.example.cdgroup.feature.group.GroupMember
+import com.example.cdgroup.feature.group.HomeworkAssignmentKey
+import com.example.cdgroup.feature.group.HomeworkAttempt
+import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
 import com.example.cdgroup.feature.student.StudentHomework
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import kotlin.time.Instant
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 @Immutable
-data class TeacherHomeworkEntry(val assignment: StudentHomework, val postedAt: Instant)
+data class TeacherHomeworkEntry(val assignment: StudentHomework, val postedAt: Instant, val submitted: Int = 0)
+
+@Immutable
+data class TeacherHomeworkWork(val student: GroupMember, val attempt: HomeworkAttempt?)
 
 interface TeacherHomeworkRepository {
     suspend fun recent(groupId: String): List<TeacherHomeworkEntry>
+    suspend fun previous(groupId: String, beforeMessageId: String): List<TeacherHomeworkEntry>
+    suspend fun work(groupId: String, messageId: String): List<TeacherHomeworkWork>
+    suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt>
+    suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt
 }
 
 @Serializable
@@ -26,23 +42,63 @@ private data class TeacherHomeworkRow(
     val content: String,
     @SerialName("attachment_names") val attachmentNames: List<String>,
     @SerialName("due_at") val dueAt: String? = null,
-    @SerialName("posted_at") val postedAt: String
+    @SerialName("posted_at") val postedAt: String,
+    @SerialName("accepts_submissions") val acceptsSubmissions: Boolean = false
 ) {
     fun entry() = TeacherHomeworkEntry(
-        StudentHomework(messageId, guildId, channelId, content, attachmentNames.toPersistentList(), dueAt?.let(Instant::parse)),
+        StudentHomework(
+            messageId, guildId, channelId, content, attachmentNames.toPersistentList(),
+            dueAt?.let(Instant::parse), acceptsSubmissions
+        ),
         Instant.parse(postedAt)
     )
 }
 
-class SupabaseTeacherHomeworkRepository(private val client: SupabaseClient) : TeacherHomeworkRepository {
-    private val columns = Columns.list("message_id", "guild_id", "channel_id", "content", "attachment_names", "posted_at", "due_at")
+@Serializable
+private data class SubmissionCount(@SerialName("message_id") val messageId: String, val submitted: Int)
 
-    // One snapshot: the current assignment followed by up to three previous ones.
+class SupabaseTeacherHomeworkRepository(private val client: SupabaseClient) : TeacherHomeworkRepository {
+    private val submissions = HomeworkSubmissionRepository(client)
+    private val columns = Columns.list(
+        "message_id", "guild_id", "channel_id", "content", "attachment_names", "posted_at", "due_at", "accepts_submissions"
+    )
+
+    // Current assignment and an initial page of previous assignments, with one lookahead row.
     override suspend fun recent(groupId: String): List<TeacherHomeworkEntry> =
         client.from("discord_homework").select(columns) {
             filter { eq("group_id", groupId) }
             order("posted_at", Order.DESCENDING)
             order("message_id", Order.DESCENDING)
-            limit(4)
-        }.decodeList<TeacherHomeworkRow>().map(TeacherHomeworkRow::entry)
+            limit(5)
+        }.decodeList<TeacherHomeworkRow>().let { withSubmissionCounts(groupId, it) }
+
+    override suspend fun previous(groupId: String, beforeMessageId: String): List<TeacherHomeworkEntry> =
+        client.postgrest.rpc("get_previous_group_homework", buildJsonObject {
+            put("p_group_id", groupId)
+            put("p_before_message_id", beforeMessageId)
+        }).decodeList<TeacherHomeworkRow>().let { withSubmissionCounts(groupId, it) }
+
+    private suspend fun withSubmissionCounts(groupId: String, rows: List<TeacherHomeworkRow>): List<TeacherHomeworkEntry> {
+        val assignmentIds = rows.filter { it.acceptsSubmissions }.map { it.messageId }
+        if (assignmentIds.isEmpty()) return rows.map(TeacherHomeworkRow::entry)
+        val counts = client.postgrest.rpc("get_group_homework_submission_counts", buildJsonObject {
+            put("p_group_id", groupId)
+            putJsonArray("p_message_ids") { assignmentIds.forEach { add(JsonPrimitive(it)) } }
+        }).decodeList<SubmissionCount>().associate { it.messageId to it.submitted }
+        return rows.map { it.entry().copy(submitted = counts[it.messageId] ?: 0) }
+    }
+
+    override suspend fun work(groupId: String, messageId: String): List<TeacherHomeworkWork> {
+        val students = client.postgrest.rpc("get_group_participants", buildJsonObject {
+            put("p_group_id", groupId)
+        }).decodeList<GroupMember>().filterNot { it.isTeacher }
+        val attempts = submissions.latestAttempts(HomeworkAssignmentKey(groupId, messageId)).associateBy { it.studentId }
+        return students.map { TeacherHomeworkWork(it, attempts[it.userId]) }
+    }
+
+    override suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt> =
+        submissions.history(HomeworkAssignmentKey(groupId, messageId), studentId)
+
+    override suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt =
+        submissions.review(attempt, accept, comment)
 }
