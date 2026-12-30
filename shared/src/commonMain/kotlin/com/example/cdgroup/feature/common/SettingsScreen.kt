@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.sp
 import com.example.cdgroup.feature.auth.LegalDocument
 import com.example.cdgroup.feature.auth.LegalRelease
 import com.example.cdgroup.feature.auth.LocalLegalDocumentOpener
+import com.example.cdgroup.feature.telegram.TelegramConnectionControl
+import com.example.cdgroup.feature.telegram.TelegramDisconnectDialog
+import com.example.cdgroup.feature.telegram.rememberTelegramConnection
 import com.example.cdgroup.platform.BackHandler
 import com.example.cdgroup.resources.*
 import com.example.cdgroup.ui.theme.*
@@ -53,6 +56,8 @@ internal fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val openDocument = LocalLegalDocumentOpener.current
     val soon = { scope.launch { snackbar.showSnackbar("Скоро добавим ссылку") }; Unit }
+    val telegram = rememberTelegramConnection()
+    var confirmingTelegramDisconnect by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 560.dp).fillMaxSize().safeDrawingPadding()) {
             Row(
@@ -105,7 +110,9 @@ internal fun SettingsScreen(
                     }
                 }
                 SettingsCard("Связь и поддержка") {
-                    com.example.cdgroup.feature.telegram.TelegramConnectionControl(
+                    TelegramConnectionControl(
+                        connection = telegram,
+                        onRequestDisconnect = { confirmingTelegramDisconnect = true },
                         entry = { title, subtitle, enabled, loading, onClick ->
                             SettingsLink(Res.drawable.ic_telegram, title, subtitle, onClick, enabled, loading)
                         }
@@ -133,11 +140,20 @@ internal fun SettingsScreen(
                         }
                     }
                 }
-                Text("CDGroup • Версия 1.0.0", Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 28.dp),
+                Text("CDGroup • Версия 2.2.1", Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 28.dp),
                     color = SettingsMuted, fontSize = 12.sp)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+        if (confirmingTelegramDisconnect) {
+            TelegramDisconnectDialog(
+                onDismiss = { confirmingTelegramDisconnect = false },
+                onConfirm = {
+                    confirmingTelegramDisconnect = false
+                    telegram.disconnect()
+                }
+            )
+        }
     }
 }
 

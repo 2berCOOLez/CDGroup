@@ -76,8 +76,6 @@ import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
 import kotlin.time.Clock
 
 private val HomeworkActionShape = RoundedCornerShape(16.dp)
@@ -283,28 +281,28 @@ private fun HomeworkReviewButton(
     }
 }
 
-@OptIn(ExperimentalUuidApi::class)
 @Composable
 internal fun GroupHomeworkEditor(
     publishing: Boolean,
     error: Boolean,
+    pending: HomeworkPublication?,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
-    onPublish: (String, String, Instant?) -> Unit
+    onPublish: (String, Instant?) -> Unit
 ) {
     val colors = LocalAppColors.current
-    var content by rememberSaveable { mutableStateOf("") }
-    var deadlineMillis by rememberSaveable { mutableStateOf<Long?>(null) }
-    val deadline = deadlineMillis?.let(Instant::fromEpochMilliseconds)
+    var content by rememberSaveable { mutableStateOf(pending?.content.orEmpty()) }
+    var deadlineMillis by rememberSaveable { mutableStateOf(pending?.deadline?.toEpochMilliseconds()) }
+    val deadline = pending?.deadline ?: deadlineMillis?.let(Instant::fromEpochMilliseconds)
+    val editable = !publishing && pending == null
     var choosingDeadline by rememberSaveable { mutableStateOf(false) }
     var deadlineExpired by rememberSaveable { mutableStateOf(false) }
     var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
     val requestDismiss = {
         if (!publishing) {
-            if (content.isNotEmpty() || deadline != null) confirmingDiscard = true else onDismiss()
+            if (pending == null && (content.isNotEmpty() || deadline != null)) confirmingDiscard = true else onDismiss()
         }
     }
-    val draftId = remember(content, deadlineMillis) { Uuid.random().toString() }
     val updateDeadline: (Instant?) -> Unit = {
         deadlineMillis = it?.toEpochMilliseconds()
         deadlineExpired = false
@@ -379,7 +377,7 @@ internal fun GroupHomeworkEditor(
                     Text("Новое домашнее задание", color = GlassInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     PlatformTextField(
                         value = content, onValueChange = updateContent, label = "Текст задания",
-                        modifier = Modifier.fillMaxWidth(), enabled = !publishing,
+                        modifier = Modifier.fillMaxWidth(), enabled = editable,
                         singleLine = false, minLines = 4, maxLength = GroupRules.homeworkMaxLength,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
                     ) {
@@ -388,7 +386,7 @@ internal fun GroupHomeworkEditor(
                             onValueChange = updateContent,
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("Текст задания") },
-                            enabled = !publishing,
+                            enabled = editable,
                             minLines = 4,
                             maxLines = 8,
                             shape = RoundedCornerShape(14.dp),
@@ -407,15 +405,17 @@ internal fun GroupHomeworkEditor(
                     }
                     HomeworkDeadlineSelector(
                         deadline = deadline,
-                        enabled = !publishing,
+                        enabled = editable,
                         onOpen = { choosingDeadline = true },
                         onClear = { updateDeadline(null) }
                     )
                     if (deadlineExpired) {
                         Text("Срок уже прошёл. Выбери новую дату или сбрось срок.", color = MaterialTheme.colorScheme.error)
                     }
-                    if (error) {
-                        Text("Не удалось опубликовать задание. Попробуй ещё раз.", color = MaterialTheme.colorScheme.error)
+                    if (!publishing && pending != null) {
+                        Text("Результат публикации неизвестен. Повтори запрос, чтобы проверить его.", color = MaterialTheme.colorScheme.error)
+                    } else if (error) {
+                        Text("Не удалось опубликовать задание. Проверь текст и срок.", color = MaterialTheme.colorScheme.error)
                     }
                     Row(
                         Modifier.fillMaxWidth(),
@@ -435,10 +435,10 @@ internal fun GroupHomeworkEditor(
                         ) { Text("Отмена") }
                         RoundedButton(
                             onClick = {
-                                if (deadline == null || deadline > Clock.System.now()) onPublish(draftId, content, deadline)
+                                if (pending != null || deadline == null || deadline > Clock.System.now()) onPublish(pending?.content ?: content, deadline)
                                 else deadlineExpired = true
                             },
-                            enabled = content.isNotBlank() && !publishing && !deadlineExpired,
+                            enabled = !publishing && (pending != null || content.isNotBlank() && !deadlineExpired),
                             shape = HomeworkActionShape,
                             contentPadding = HomeworkActionPadding,
                             colors = ButtonDefaults.buttonColors(
@@ -447,7 +447,13 @@ internal fun GroupHomeworkEditor(
                                 disabledContainerColor = if (colors.isDark) Color.White.copy(alpha = 0.06f) else HomeworkDisabledBackground,
                                 disabledContentColor = if (colors.isDark) Color(0xFF64748B) else HomeworkSecondaryText
                             )
-                        ) { Text(if (publishing) "Публикуем…" else "Опубликовать") }
+                        ) {
+                            Text(when {
+                                publishing -> "Публикуем…"
+                                pending != null -> "Проверить публикацию"
+                                else -> "Опубликовать"
+                            })
+                        }
                     }
                 }
             }

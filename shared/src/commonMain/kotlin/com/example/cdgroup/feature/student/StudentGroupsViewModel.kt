@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -82,7 +84,7 @@ data class ArchivedStudentHomework(
 data class StudentHomeworkArchive(
     val groupId: String,
     val groupName: String,
-    val beforeMessageId: String,
+    val beforeMessageId: String? = null,
     val assignments: PersistentList<ArchivedStudentHomework> = persistentListOf(),
     val hasMore: Boolean = true,
     val loading: Boolean = false,
@@ -135,7 +137,10 @@ data class StudentGroupsState(
     val respondingId: String? = null,
     val invitationError: InvitationResponseError? = null,
     val error: String? = null
-)
+) {
+    internal val canChangeHomework: Boolean
+        get() = !homeworkLoading && homeworkArchive?.loading != true && savingHomework == null
+}
 
 class StudentGroupsViewModel(
     private val client: SupabaseClient,
@@ -177,7 +182,7 @@ class StudentGroupsViewModel(
     }
 
     fun loadHomework(onSuccess: (() -> Unit)? = null) {
-        if (homeworkJob?.isActive == true || homeworkStatusJob?.isActive == true) return
+        if (mutableState.value.homeworkLoading || mutableState.value.savingHomework != null) return
         mutableState.value = mutableState.value.copy(homeworkLoading = true, homeworkError = false)
         homeworkJob = dataScope.launch {
             try {
@@ -196,28 +201,30 @@ class StudentGroupsViewModel(
         }
     }
 
-    fun openHomeworkArchive(group: StudentHomeworkGroup) {
+    fun openHomeworkArchive(group: StudentHomeworkGroup): Boolean {
+        if (mutableState.value.savingHomework != null) return false
         archiveJob?.cancel()
         mutableState.value = mutableState.value.copy(
             homeworkArchive = StudentHomeworkArchive(
                 groupId = group.id,
-                groupName = group.name,
-                beforeMessageId = group.current.messageId
+                groupName = group.name
             )
         )
         loadMoreHomeworkArchive()
+        return true
     }
 
     fun loadMoreHomeworkArchive() {
         val snapshot = mutableState.value.homeworkArchive ?: return
-        if (snapshot.loading || !snapshot.hasMore || homeworkStatusJob?.isActive == true) return
+        if (snapshot.loading || !snapshot.hasMore || mutableState.value.savingHomework != null) return
         mutableState.value = mutableState.value.copy(homeworkArchive = snapshot.copy(loading = true, error = false))
         archiveJob = dataScope.launch {
             try {
                 val page = client.postgrest.rpc("get_student_homework_archive_for_submission", buildJsonObject {
                     put("p_group_id", snapshot.groupId)
-                    put("p_before_message_id", snapshot.beforeMessageId)
+                    put("p_before_message_id", snapshot.beforeMessageId?.let(::JsonPrimitive) ?: JsonNull)
                 }).decodeList<HomeworkRow>()
+                currentCoroutineContext().ensureActive()
                 val assignments = page.take(30).map(HomeworkRow::archivedAssignment)
                 mutableState.value = mutableState.value.copy(
                     homeworkArchive = snapshot.copy(
@@ -230,6 +237,7 @@ class StudentGroupsViewModel(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 mutableState.value = mutableState.value.copy(homeworkArchive = snapshot.copy(error = true))
             }
         }
@@ -307,7 +315,7 @@ class StudentGroupsViewModel(
     }
 
     private fun updateHomework(key: HomeworkAssignmentKey, action: suspend () -> Unit) {
-        if (homeworkStatusJob?.isActive == true || homeworkJob?.isActive == true || archiveJob?.isActive == true) return
+        if (!mutableState.value.canChangeHomework) return
         mutableState.value = mutableState.value.copy(
             savingHomework = key,
             homeworkStatusErrorKey = null, homeworkStatusError = null

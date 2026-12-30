@@ -58,6 +58,7 @@ internal actual fun PlatformTextField(
     autocomplete: String,
     prefix: String,
     showLabel: Boolean,
+    placeholderColor: Color?,
     isError: Boolean,
     supportingText: String?,
     onSubmit: (() -> Unit)?,
@@ -226,7 +227,10 @@ internal actual fun PlatformTextField(
                 control.style.padding = if (outlined) "16px" else "0"
                 if (prefix.isNotEmpty()) control.style.paddingLeft = "34px"
                 prefixElement.style.color = if (dark) "#f8fafc" else "#1c211e"
-                control.style.setProperty("--field-placeholder", if (dark) "#94a3b8" else "#757575")
+                val placeholderTint = placeholderColor?.let {
+                    "rgba(${it.red * 255}, ${it.green * 255}, ${it.blue * 255}, ${it.alpha})"
+                } ?: if (dark) "#94a3b8" else "#757575"
+                control.style.setProperty("--field-placeholder", placeholderTint)
                 control.style.setProperty("color-scheme", if (dark) "dark" else "light")
                 control.style.color = if (dark) "#f8fafc" else if (number || time) "#0f172a" else "#1c211e"
                 control.style.setProperty("caret-color", if (dark) "#3b82f6" else if (time) "#2563eb" else if (number) "#234bd9" else "#5067c7")

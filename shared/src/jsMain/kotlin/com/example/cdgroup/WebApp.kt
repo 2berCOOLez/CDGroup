@@ -22,6 +22,7 @@ import androidx.compose.ui.window.ComposeViewport
 import com.example.cdgroup.feature.auth.PendingRegistration
 import com.example.cdgroup.feature.group.BunOperationStore
 import com.example.cdgroup.resources.Res
+import com.example.cdgroup.ui.components.WebHomeworkDialogHost
 import kotlinx.browser.document
 import kotlinx.browser.window
 import kotlinx.coroutines.CancellationException
@@ -67,18 +68,20 @@ fun main() {
             contentAlignment = Alignment.TopCenter
         ) {
             if (emojiFontReady) {
-                CDGroupApp(
-                    BrowserPendingRegistration,
-                    confirmation,
-                    BrowserBunOperationStore,
-                    modifier = Modifier.widthIn(max = 760.dp),
-                    onThemeChanged = { dark ->
-                        document.documentElement?.setAttribute("data-theme", if (dark) "dark" else "light")
-                        document.querySelector("meta[name='theme-color']")?.setAttribute(
-                            "content", if (dark) "#0b0f19" else "#fafbfd"
-                        )
-                    }
-                )
+                WebHomeworkDialogHost {
+                    CDGroupApp(
+                        BrowserPendingRegistration,
+                        confirmation,
+                        BrowserBunOperationStore,
+                        modifier = Modifier.widthIn(max = 760.dp),
+                        onThemeChanged = { dark ->
+                            document.documentElement?.setAttribute("data-theme", if (dark) "dark" else "light")
+                            document.querySelector("meta[name='theme-color']")?.setAttribute(
+                                "content", if (dark) "#0b0f19" else "#fafbfd"
+                            )
+                        }
+                    )
+                }
             }
         }
     }

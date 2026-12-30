@@ -35,6 +35,7 @@ import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.RoleBadge
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.theme.LocalAppColors
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -82,13 +83,16 @@ private fun PublicProfilePage(
     onBack: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val colors = LocalAppColors.current
+    val avatarBorderWidth = if (colors.isDark) 1.dp else 3.dp
     val avatar = result?.profile?.avatar
     var showPhoto by remember(avatar) { mutableStateOf(false) }
     val backdrop = remember {
         Brush.linearGradient(listOf(Color(0xFFE5F0FF), Color(0xFFF3EDFC), Color(0xFFEAF6F3)))
     }
-    Surface(Modifier.fillMaxSize().semantics { paneTitle = "Профиль" }, color = Color(0xFFF8FAFC)) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(backdrop).safeDrawingPadding()) {
+    val backdropModifier = if (colors.isDark) Modifier else Modifier.background(backdrop)
+    Surface(Modifier.fillMaxSize().semantics { paneTitle = "Профиль" }, color = colors.backgroundBase) {
+        BoxWithConstraints(Modifier.fillMaxSize().then(backdropModifier).safeDrawingPadding()) {
             val scrollState = rememberScrollState()
             FixedBackButtonLayout(
                 label = "Назад",
@@ -104,7 +108,7 @@ private fun PublicProfilePage(
                 ) {
                     Column(
                         Modifier.widthIn(max = 520.dp).fillMaxWidth()
-                            .glassCard(28.dp, opacity = 0.72f, borderColor = Color.White).padding(24.dp),
+                            .glassCard(28.dp, opacity = 0.72f).padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(18.dp)
                     ) {
@@ -127,9 +131,15 @@ private fun PublicProfilePage(
                             val avatarBrush = remember {
                                 Brush.linearGradient(listOf(Color(0xFFE3F1FF), Color(0xFFD9CDF9)))
                             }
+                            val avatarBackground = if (colors.isDark && photo == null) {
+                                Modifier.background(colors.accentBlue.copy(alpha = 0.22f))
+                            } else {
+                                Modifier.background(avatarBrush)
+                            }
                             Box(
-                                Modifier.size(96.dp).clip(CircleShape).background(avatarBrush)
-                                    .border(3.dp, Color.White, CircleShape).padding(3.dp),
+                                Modifier.size(96.dp).clip(CircleShape).then(avatarBackground)
+                                    .border(avatarBorderWidth, colors.cardBorder, CircleShape)
+                                    .padding(avatarBorderWidth),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (photo != null) {
@@ -144,7 +154,7 @@ private fun PublicProfilePage(
                                         contentScale = ContentScale.Crop
                                     )
                                 } else {
-                                    Text(profile.fullName.trim().firstOrNull()?.uppercase() ?: "П", color = GlassInk,
+                                    Text(profile.fullName.trim().firstOrNull()?.uppercase() ?: "П", color = colors.primaryText,
                                         fontSize = 34.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -181,6 +191,7 @@ private fun PublicProfilePage(
 
 @Composable
 private fun StudentStatsCards(stats: StudentProfileStats) {
+    val colors = LocalAppColors.current
     val numberHeight = with(LocalDensity.current) { 40.sp.toDp() }
     val cards = remember(stats) {
         listOf(stats.buns to "Плюшки", stats.currentStreak to "Текущий\nстрик", stats.bestStreak to "Лучший\nстрик")
@@ -200,7 +211,7 @@ private fun StudentStatsCards(stats: StudentProfileStats) {
                         fontWeight = FontWeight.ExtraBold, maxLines = 1
                     )
                 }
-                HorizontalDivider(color = GlassMuted.copy(alpha = 0.12f))
+                if (!colors.isDark) HorizontalDivider(color = colors.secondaryText.copy(alpha = 0.12f))
                 Box(
                     Modifier.fillMaxWidth().weight(1f).heightIn(min = with(LocalDensity.current) { 30.sp.toDp() }),
                     contentAlignment = Alignment.Center

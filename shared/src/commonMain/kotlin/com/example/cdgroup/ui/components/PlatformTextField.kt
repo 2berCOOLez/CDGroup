@@ -3,6 +3,7 @@ package com.example.cdgroup.ui.components
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 
 internal enum class NativeFieldAppearance { Outlined, Plain, Number, Emoji, Time }
 
@@ -27,6 +28,7 @@ internal expect fun PlatformTextField(
     autocomplete: String = "off",
     prefix: String = "",
     showLabel: Boolean = true,
+    placeholderColor: Color? = null,
     isError: Boolean = false,
     supportingText: String? = null,
     onSubmit: (() -> Unit)? = null,

@@ -43,7 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.ui.components.GlassDialog
-import com.example.cdgroup.ui.components.KeyboardAwareDialog
+import com.example.cdgroup.ui.components.HomeworkDialog
 import com.example.cdgroup.ui.theme.LocalAppColors
 import kotlinx.datetime.FixedOffsetTimeZone
 import kotlinx.datetime.LocalDate
@@ -112,7 +112,7 @@ internal fun HomeworkDeadlineDialog(
     val scroll = rememberScrollState()
     LaunchedEffect(choosingTime) { scroll.scrollTo(0) }
 
-    KeyboardAwareDialog(onDismissRequest = requestDismiss) {
+    HomeworkDialog(onDismissRequest = requestDismiss) {
         GlassDialog(
             onDismissRequest = requestDismiss,
             dismissEnabled = !busy,

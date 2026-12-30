@@ -156,8 +156,8 @@ fun GroupDetailScreen(
                 onRetryGroup = { viewModel.load(groupId) },
                 onRetryStreaks = { viewModel.loadStreaks(groupId, isTeacher) },
                 onParticipantClick = onParticipantClick,
-                onReview = { submissionId, marks, suggestionIds, onSaved ->
-                    viewModel.reviewHomework(groupId, submissionId, marks, suggestionIds, onSaved)
+                onReview = { marks, suggestionIds, onSaved ->
+                    viewModel.reviewHomework(groupId, marks, suggestionIds, onSaved)
                 },
                 onSetStreak = { studentId, score -> viewModel.setStreak(groupId, studentId, score) }
             )
@@ -230,10 +230,11 @@ fun GroupDetailScreen(
         GroupHomeworkEditor(
             publishing = state.publishingHomework,
             error = state.homeworkPublishError,
+            pending = state.pendingPublication,
             onDismiss = { showHomeworkEditor = false },
             onEdit = viewModel::clearHomeworkPublishError,
-            onPublish = { draftId, content, dueAt ->
-                viewModel.publishHomework(groupId, draftId, content, dueAt) {
+            onPublish = { content, dueAt ->
+                viewModel.publishHomework(groupId, content, dueAt) {
                     showHomeworkEditor = false
                     homeworkPublished = true
                     haptics.play(HapticCue.Success)

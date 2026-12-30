@@ -94,7 +94,7 @@ internal fun StudentHomeworkSubmissionActions(
         ) {
             if (editable) Icon(Icons.Outlined.Edit, null, Modifier.size(16.dp))
             Text(
-                if (editable) "Изменить" else action,
+                if (attempt?.status == HomeworkReviewStatus.Pending) "Изменить" else action,
                 modifier = if (editable) Modifier.padding(start = 5.dp) else Modifier,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold
             )
@@ -116,6 +116,7 @@ internal fun StudentHomeworkSubmissionActions(
         attempt = if (changed) attempt else openedAttempt,
         changed = changed,
         busy = busy,
+        canSave = enabled,
         error = error,
         onHistory = { viewModel.homeworkAttempts(key) },
         onDismiss = { showing = false },
@@ -200,6 +201,7 @@ private fun StudentHomeworkAnswerDialog(
     attempt: HomeworkAttempt?,
     changed: Boolean,
     busy: Boolean,
+    canSave: Boolean,
     error: String?,
     onHistory: suspend () -> List<HomeworkAttempt>,
     onDismiss: () -> Unit,
@@ -211,11 +213,30 @@ private fun StudentHomeworkAnswerDialog(
     val editable = !changed && (attempt == null ||
         attempt.status == HomeworkReviewStatus.Pending || attempt.status == HomeworkReviewStatus.Returned)
     val validUrl = isValidHomeworkAnswerUrl(url)
-    HomeworkWorkDialog(title, onDismiss, busy) {
+    var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
+    val dismiss = {
+        when {
+            confirmingDiscard -> confirmingDiscard = false
+            answer != attempt?.answer.orEmpty() || url != attempt?.url.orEmpty() -> confirmingDiscard = true
+            else -> onDismiss()
+        }
+    }
+    HomeworkWorkDialog(if (confirmingDiscard) "Сбросить черновик?" else title, dismiss, busy) {
+        if (confirmingDiscard) {
+            Text("Введённые изменения будут потеряны.", color = LocalAppColors.current.secondaryText)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeworkWorkButton("Продолжить", { confirmingDiscard = false }, Modifier.weight(1f), primary = true)
+                HomeworkWorkButton("Сбросить", onDismiss, Modifier.weight(1f))
+            }
+            return@HomeworkWorkDialog
+        }
         if (editable) {
             if (attempt?.status == HomeworkReviewStatus.Returned) HomeworkReviewComment(attempt)
             Text("Добавь текст ответа, ссылку или и то и другое.", color = LocalAppColors.current.secondaryText, fontSize = 13.sp)
-            HomeworkWorkField("Текст ответа", answer, { answer = it }, HomeworkAnswerLimit, !busy, minLines = 3)
+            HomeworkWorkField(
+                "Текст ответа", answer, { answer = it }, HomeworkAnswerLimit, !busy,
+                minLines = 3
+            )
             HomeworkWorkField(
                 "Ссылка на работу", url, { url = it }, HomeworkAnswerUrlLimit, !busy,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -228,7 +249,7 @@ private fun StudentHomeworkAnswerDialog(
         error?.let { HomeworkWorkError(it) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             HomeworkWorkButton(
-                if (editable) "Отмена" else "Закрыть", onDismiss, Modifier.weight(1f), enabled = !busy
+                if (editable) "Отмена" else "Закрыть", dismiss, Modifier.weight(1f), enabled = !busy
             )
             if (editable) HomeworkWorkButton(
                 when {
@@ -239,7 +260,7 @@ private fun StudentHomeworkAnswerDialog(
                 onClick = { onSave(requestId, answer.trim(), url.trim()) },
                 modifier = Modifier.weight(1f),
                 primary = true,
-                enabled = !busy && validUrl && (answer.isNotBlank() || url.isNotBlank())
+                enabled = canSave && !busy && validUrl && (answer.isNotBlank() || url.isNotBlank())
             )
         }
     }

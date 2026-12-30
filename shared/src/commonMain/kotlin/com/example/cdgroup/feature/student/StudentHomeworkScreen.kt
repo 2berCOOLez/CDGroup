@@ -106,7 +106,7 @@ internal fun StudentHomeworkScreen(
     onOpenArchive: (StudentHomeworkGroup) -> Unit
 ) {
     BackHandler(onBack = onBack)
-    val canUpdate = !state.homeworkLoading && state.savingHomework == null
+    val canUpdate = state.canChangeHomework
     val status = when {
         state.homeworkLoading -> null
         state.homeworkError -> "Не удалось загрузить задания"
@@ -137,7 +137,8 @@ internal fun StudentHomeworkScreen(
                             group,
                             avatar = state.groups.firstOrNull { it.id == group.id }?.avatar,
                             badge = resolveGroupBadgeColor(state.groups.firstOrNull { it.id == group.id }?.badgeColor, group.id),
-                            onOpenArchive = { onOpenArchive(group) }
+                            onOpenArchive = { onOpenArchive(group) },
+                            archiveEnabled = state.savingHomework == null
                         )
                         CurrentStudentHomeworkCard(group, state, viewModel, canUpdate && !state.homeworkError)
                     }
@@ -174,7 +175,7 @@ internal fun StudentHomeworkArchiveScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (archive != null) items(archive.assignments, key = { it.assignment.messageId }) { item ->
-                    val enabled = !archive.loading && state.savingHomework == null
+                    val enabled = state.canChangeHomework
                     val key = HomeworkAssignmentKey(archive.groupId, item.assignment.messageId)
                     HomeworkCard(
                         item.assignment,
@@ -201,10 +202,10 @@ internal fun StudentHomeworkArchiveScreen(
                     when {
                         archive == null -> Text("Архив недоступен", color = GlassMuted)
                         archive.loading -> Text("Загружаем задания…", color = GlassMuted)
-                        archive.error -> TextButton(onClick = onLoadMore) {
+                        archive.error -> TextButton(onClick = onLoadMore, enabled = state.savingHomework == null) {
                             Text("Не удалось загрузить архив. Повторить", color = GlassAccent)
                         }
-                        archive.hasMore -> TextButton(onClick = onLoadMore) {
+                        archive.hasMore -> TextButton(onClick = onLoadMore, enabled = state.savingHomework == null) {
                             Text("Показать ещё", color = GlassAccent)
                         }
                     }
@@ -269,7 +270,13 @@ private fun HomeworkHeader(
 }
 
 @Composable
-private fun HomeworkGroupHeader(group: StudentHomeworkGroup, avatar: Photo?, badge: GroupBadgeColor, onOpenArchive: () -> Unit) {
+private fun HomeworkGroupHeader(
+    group: StudentHomeworkGroup,
+    avatar: Photo?,
+    badge: GroupBadgeColor,
+    onOpenArchive: () -> Unit,
+    archiveEnabled: Boolean
+) {
     val bitmap = remember(avatar) { avatar?.decode() }
     Row(
         Modifier.fillMaxWidth().glassCard(18.dp, opacity = 0.60f).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -292,6 +299,7 @@ private fun HomeworkGroupHeader(group: StudentHomeworkGroup, avatar: Photo?, bad
         )
         TextButton(
             onClick = onOpenArchive,
+            enabled = archiveEnabled,
             modifier = Modifier.glassCard(20.dp, opacity = 0.72f),
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
         ) {
@@ -349,8 +357,8 @@ private fun CurrentStudentHomeworkCard(
                     currentCard = true
                 )
             }
-            DiscordButton(enabled = discordUrl != null, secondary = true) {
-                discordUrl?.let(uriHandler::openUri)
+            if (discordUrl != null) DiscordButton(enabled = true, secondary = true) {
+                uriHandler.openUri(discordUrl)
             }
         }
     }

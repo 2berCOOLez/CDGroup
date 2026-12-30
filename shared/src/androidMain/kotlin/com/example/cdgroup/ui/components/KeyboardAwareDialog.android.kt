@@ -25,3 +25,8 @@ internal actual fun KeyboardAwareDialog(
         content()
     }
 }
+
+@Composable
+internal actual fun HomeworkDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
+    KeyboardAwareDialog(onDismissRequest, content)
+}

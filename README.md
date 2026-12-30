@@ -8,10 +8,6 @@ CDGroup brings teachers and students together in one place to manage learning gr
 
 Requires Android 10 or later. The current app interface is in Russian.
 
-## Why CDGroup?
-
-The goal of CDGroup is to make everyday group learning easier. Students can find their assignments and follow their progress, while teachers can organize groups, share homework, and reward effort without keeping separate lists.
-
 ## Features
 
 ### Learning groups
@@ -20,7 +16,7 @@ Keep your classes organized in dedicated groups. Each group has its own name, de
 
 ### Homework and archives
 
-Submit an answer as text, a link, or both. You can edit your answer while it is awaiting review or send a new attempt if your teacher returns it. Previous assignments and their attempts remain available in the archive. The old completion switch is available for archived assignments that predate submissions.
+Submit an answer as text, a link, or both. You can edit your answer while it is awaiting review or send a new attempt if your teacher returns it. The archive keeps the three most recent previous assignments for each group. Older assignments are deleted along with their attempts and completion marks. The old completion switch is available for archived assignments that predate submissions.
 
 Teachers can publish homework and review submissions for current and archived assignments.
 

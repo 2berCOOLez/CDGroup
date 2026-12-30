@@ -23,7 +23,7 @@ android {
         minSdk = libs.versions.androidMinSdk.get().toInt()
         targetSdk = 36
         versionCode = 4
-        versionName = "2.3"
+        versionName = "2.2.1"
         buildConfigField("String", "EMAIL_CONFIRMATION_HOST", quoted(emailConfirmationHost))
         manifestPlaceholders["emailConfirmationHost"] = emailConfirmationHost.ifEmpty { "cdgroup.invalid" }
     }

@@ -111,8 +111,7 @@ fun StudentHomeScreen(
                 onRefresh = viewModel::loadHomework,
                 viewModel = viewModel,
                 onOpenArchive = { group ->
-                    viewModel.openHomeworkArchive(group)
-                    screen = StudentScreen.HomeworkArchive(group.id)
+                    if (viewModel.openHomeworkArchive(group)) screen = StudentScreen.HomeworkArchive(group.id)
                 }
             )
             is StudentScreen.HomeworkArchive -> StudentHomeworkArchiveScreen(

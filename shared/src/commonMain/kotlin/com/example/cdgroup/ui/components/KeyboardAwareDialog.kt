@@ -8,3 +8,6 @@ internal expect fun KeyboardAwareDialog(
     onDismissRequest: () -> Unit,
     content: @Composable () -> Unit
 )
+
+@Composable
+internal expect fun HomeworkDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit)

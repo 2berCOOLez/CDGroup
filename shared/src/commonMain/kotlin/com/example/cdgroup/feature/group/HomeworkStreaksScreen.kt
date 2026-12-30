@@ -37,7 +37,6 @@ import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.glassCard
 import com.example.cdgroup.ui.components.RoundedButton
-import kotlin.uuid.Uuid
 import kotlinx.collections.immutable.mutate
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.persistentSetOf
@@ -54,7 +53,6 @@ private val HomeworkSwitchColorAnimation = tween<Color>(durationMillis = 240, ea
 internal class HomeworkDraft {
     var marks by mutableStateOf(persistentMapOf<String, Boolean>())
     var skippedSuggestions by mutableStateOf(persistentSetOf<String>())
-    var submissionId by mutableStateOf(Uuid.random().toString())
 }
 
 @Composable
@@ -69,7 +67,7 @@ internal fun HomeworkStreaksScreen(
     onRetryGroup: () -> Unit,
     onRetryStreaks: () -> Unit,
     onParticipantClick: (String) -> Unit,
-    onReview: (String, Map<String, Boolean>, List<String>, () -> Unit) -> Unit,
+    onReview: (Map<String, Boolean>, List<String>, () -> Unit) -> Unit,
     onSetStreak: (String, Int) -> Unit
 ) {
     val groupReady = state.isReadyFor(groupId)
@@ -79,7 +77,8 @@ internal fun HomeworkStreaksScreen(
     val rankedStudents = streaks?.scores?.keys
     val suggestions = streaks?.suggestions.orEmpty().filter { isTeacher && it.studentId in rankedStudents.orEmpty() }
     val suggestedStudents = suggestions.map { it.studentId }.toSet()
-    val marks = remember(suggestedStudents, draft.marks, draft.skippedSuggestions) {
+    val pending = state.pendingStreakSubmission
+    val marks = pending?.marks ?: remember(suggestedStudents, draft.marks, draft.skippedSuggestions) {
         (suggestedStudents - draft.skippedSuggestions).associateWith { true } + draft.marks
     }
     LaunchedEffect(rankedStudents, suggestedStudents) {
@@ -195,7 +194,7 @@ internal fun HomeworkStreaksScreen(
                         scoreSymbol = "🔥",
                         scoreWidth = scoreWidth,
                         onClick = if (isTeacher) {
-                            if (score != null && !state.streakBusy && state.streakError == null) {
+                            if (score != null && pending == null && !state.streakBusy && state.streakError == null) {
                                 { editing = student }
                             } else null
                         } else {
@@ -229,7 +228,7 @@ internal fun HomeworkStreaksScreen(
                                     Box(
                                         Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
                                             .background(backgroundColor)
-                                            .selectable(selected, enabled = !state.streakBusy, role = Role.RadioButton) {
+                                            .selectable(selected, enabled = pending == null && !state.streakBusy, role = Role.RadioButton) {
                                                 haptics.play(HapticCue.Selection)
                                                 if (mark == done) {
                                                     draft.marks = draft.marks.remove(student.userId)
@@ -252,7 +251,7 @@ internal fun HomeworkStreaksScreen(
                         RoundedButton(
                             onClick = {
                                 highlightJob?.cancel()
-                                if (firstUnmarked >= 0) {
+                                if (pending == null && firstUnmarked >= 0) {
                                     haptics.play(HapticCue.Warning)
                                     val studentId = students[firstUnmarked].userId
                                     // Heading and instructions precede the student rows; loading/error add one item each.
@@ -267,18 +266,18 @@ internal fun HomeworkStreaksScreen(
                                             highlightedStudentId = null
                                         }
                                     }
-                                } else if (allMarked && !state.streakBusy && state.streakError == null) {
-                                    onReview(draft.submissionId, marks, suggestions.map { it.id }) {
+                                } else if (pending != null || allMarked && state.streakError == null) {
+                                    onReview(marks, suggestions.map { it.id }) {
                                         haptics.play(HapticCue.Success)
                                         draft.marks = persistentMapOf()
                                         draft.skippedSuggestions = persistentSetOf()
-                                        draft.submissionId = Uuid.random().toString()
                                     }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
+                            enabled = !state.streakBusy,
                             colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White)
-                        ) { Text("Сохранить отметки") }
+                        ) { Text(if (pending == null) "Сохранить отметки" else "Проверить сохранение") }
                     }
                 }
             }

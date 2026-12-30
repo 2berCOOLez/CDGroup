@@ -29,11 +29,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.ui.components.GlassDialog
-import com.example.cdgroup.ui.components.KeyboardAwareDialog
+import com.example.cdgroup.ui.components.HomeworkDialog
 import com.example.cdgroup.ui.components.PlatformTextField
 import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.theme.LocalAppColors
@@ -101,7 +103,7 @@ internal fun HomeworkWorkDialog(
 ) {
     val colors = LocalAppColors.current
     val dismiss = { if (!busy) onDismiss() }
-    KeyboardAwareDialog(onDismissRequest = dismiss) {
+    HomeworkDialog(onDismissRequest = dismiss) {
         GlassDialog(
             onDismissRequest = dismiss,
             dismissEnabled = !busy,
@@ -130,26 +132,40 @@ internal fun HomeworkWorkField(
     enabled: Boolean,
     minLines: Int = 1,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    error: String? = null
+    error: String? = null,
+    placeholderOnly: Boolean = false
 ) {
     val colors = LocalAppColors.current
     val modifier = Modifier.fillMaxWidth()
     val update: (String) -> Unit = { onChange(it.take(maxLength)) }
-    PlatformTextField(
-        value, update, label, modifier, enabled = enabled, minLines = minLines,
-        singleLine = minLines == 1, maxLength = maxLength, keyboardOptions = keyboardOptions,
-        isError = error != null, supportingText = error
-    ) {
-        OutlinedTextField(
-            value, update, modifier, enabled = enabled, label = { Text(label) },
-            singleLine = minLines == 1, minLines = minLines, maxLines = if (minLines == 1) 1 else 6,
-            keyboardOptions = keyboardOptions, shape = RoundedCornerShape(14.dp),
-            isError = error != null, supportingText = error?.let { { Text(it) } },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = colors.subtleFill, unfocusedContainerColor = colors.subtleFill,
-                unfocusedBorderColor = colors.secondaryText.copy(alpha = 0.4f)
+    Column(modifier) {
+        if (!placeholderOnly) {
+            Text(
+                label, Modifier.padding(start = 4.dp, bottom = 5.dp),
+                color = colors.secondaryText, fontSize = 12.sp
             )
-        )
+        }
+        PlatformTextField(
+            value, update, label, modifier, enabled = enabled, minLines = minLines,
+            singleLine = minLines == 1, maxLength = maxLength, keyboardOptions = keyboardOptions,
+            showLabel = false,
+            placeholder = if (placeholderOnly) label else "",
+            placeholderColor = if (placeholderOnly) colors.secondaryText else null,
+            isError = error != null, supportingText = error
+        ) {
+            OutlinedTextField(
+                value, update, modifier.semantics { contentDescription = label }, enabled = enabled,
+                singleLine = minLines == 1, minLines = minLines, maxLines = if (minLines == 1) 1 else 6,
+                keyboardOptions = keyboardOptions,
+                shape = if (placeholderOnly) homeworkWorkShape else RoundedCornerShape(14.dp),
+                placeholder = if (placeholderOnly) ({ Text(label, color = colors.secondaryText) }) else null,
+                isError = error != null, supportingText = error?.let { { Text(it) } },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.subtleFill, unfocusedContainerColor = colors.subtleFill,
+                    unfocusedBorderColor = colors.secondaryText.copy(alpha = 0.4f)
+                )
+            )
+        }
     }
 }
 

@@ -9,6 +9,19 @@
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     var themeColor = document.querySelector('meta[name="theme-color"]');
     if (themeColor) themeColor.content = dark ? '#0b0f19' : '#fafbfd';
+
+    var favicon = document.getElementById('cdgroup-favicon');
+    if (favicon) {
+        var updateFavicon = function () {
+            var href = document.documentElement.dataset.theme === 'dark' ? './favicon.png' : './favicon-light.png';
+            if (favicon.getAttribute('href') !== href) favicon.setAttribute('href', href);
+        };
+        updateFavicon();
+        new MutationObserver(updateFavicon).observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['data-theme']
+        });
+    }
 })();
 
 // Kept in a same-origin file so script-src does not need unsafe-inline.

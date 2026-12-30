@@ -33,6 +33,10 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlin.time.Instant
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -82,6 +86,16 @@ private data class RankedStreak(
 enum class GroupHomeworkSource { Manual, Discord, Unavailable }
 
 @Immutable
+data class HomeworkPublication(val id: String, val content: String, val deadline: Instant?)
+
+@Immutable
+data class HomeworkStreakSubmission(
+    val id: String,
+    val marks: PersistentMap<String, Boolean>,
+    val suggestionIds: PersistentList<String>
+)
+
+@Immutable
 data class GroupDetailState(
     val groupId: String? = null,
     val loading: Boolean = true,
@@ -100,9 +114,11 @@ data class GroupDetailState(
     val pendingBunDeltas: PersistentMap<String, Int> = persistentMapOf(),
     val streaks: HomeworkStreaks? = null,
     val streakBusy: Boolean = false,
+    val pendingStreakSubmission: HomeworkStreakSubmission? = null,
     val streakError: String? = null,
     val homeworkSource: GroupHomeworkSource? = null,
     val publishingHomework: Boolean = false,
+    val pendingPublication: HomeworkPublication? = null,
     val homeworkPublishError: Boolean = false,
     val error: String? = null
 ) {
@@ -129,6 +145,8 @@ class GroupDetailViewModel(
         ui.copy(group = groups.firstOrNull { it.id == ui.groupId })
     }.stateIn(viewModelScope, SharingStarted.Eagerly, GroupDetailState())
     private var groupLoadVersion = 0
+    private val pendingPublications = mutableMapOf<String, HomeworkPublication>()
+    private val pendingStreakSubmissions = mutableMapOf<String, HomeworkStreakSubmission>()
 
     private fun currentState() = mutableState.value.let { ui ->
         ui.copy(group = repository.groups.value.firstOrNull { it.id == ui.groupId })
@@ -171,52 +189,76 @@ class GroupDetailViewModel(
         mutableState.value = mutableState.value.copy(homeworkPublishError = false)
     }
 
-    fun publishHomework(groupId: String, draftId: String, text: String, dueAt: kotlin.time.Instant?, onPublished: () -> Unit) {
+    @OptIn(ExperimentalUuidApi::class)
+    internal fun publishHomework(groupId: String, text: String, dueAt: Instant?, onPublished: () -> Unit) {
         val snapshot = currentState()
         val content = text.trim()
         if (snapshot.groupId != groupId || snapshot.homeworkSource != GroupHomeworkSource.Manual ||
             snapshot.publishingHomework || content.isEmpty() || content.length > GroupRules.homeworkMaxLength
         ) return
-        mutableState.value = snapshot.copy(group = null, publishingHomework = true, homeworkPublishError = false)
+
+        val publication = pendingPublications.getOrPut(groupId) {
+            HomeworkPublication(Uuid.random().toString(), content, dueAt)
+        }
+        val version = groupLoadVersion
+        mutableState.value = snapshot.copy(
+            group = null, publishingHomework = true, homeworkPublishError = false, pendingPublication = publication
+        )
         dataScope.launch {
             try {
-                client.from("discord_homework").upsert(buildJsonObject {
-                    put("group_id", groupId)
-                    put("message_id", draftId)
-                    put("content", content)
-                    put("due_at", dueAt?.let { kotlinx.serialization.json.JsonPrimitive(it.toString()) } ?: kotlinx.serialization.json.JsonNull)
-                }) {
-                    onConflict = "group_id,message_id"
-                    ignoreDuplicates = true
-                    defaultToNull = false
-                }
-                val current = mutableState.value
-                if (current.groupId == groupId) {
-                    mutableState.value = current.copy(publishingHomework = false)
-                    onPublished()
-                }
+                client.postgrest.rpc("publish_group_homework", buildJsonObject {
+                    put("p_group_id", groupId)
+                    put("p_publication_id", publication.id)
+                    put("p_content", publication.content)
+                    put("p_due_at", publication.deadline?.let { JsonPrimitive(it.toString()) } ?: JsonNull)
+                })
             } catch (cause: CancellationException) {
                 throw cause
-            } catch (_: Exception) {
-                val current = mutableState.value
-                if (current.groupId == groupId) {
-                    mutableState.value = current.copy(publishingHomework = false, homeworkPublishError = true)
+            } catch (cause: Exception) {
+                if (version == groupLoadVersion) {
+                    if ((cause as? PostgrestRestException)?.code in setOf("22023", "42501")) {
+                        pendingPublications.remove(groupId)
+                    }
+                    mutableState.value = mutableState.value.copy(
+                        publishingHomework = false, homeworkPublishError = true,
+                        pendingPublication = pendingPublications[groupId]
+                    )
                 }
+                return@launch
+            }
+            if (version == groupLoadVersion) {
+                pendingPublications.remove(groupId)
+                mutableState.value = mutableState.value.copy(publishingHomework = false, pendingPublication = null)
+                onPublished()
             }
         }
     }
 
-    fun reviewHomework(
-        groupId: String, submissionId: String, marks: Map<String, Boolean>,
-        suggestionIds: List<String>, onSaved: () -> Unit
-    ) = updateStreaks(groupId, includeHomeworkSuggestions = true) {
-        client.postgrest.rpc("submit_group_homework_with_suggestions", buildJsonObject {
-            put("p_group_id", groupId)
-            put("p_submission_id", submissionId)
-            putJsonObject("p_marks") { marks.forEach { (id, done) -> put(id, done) } }
-            putJsonArray("p_attempt_ids") { suggestionIds.forEach { add(JsonPrimitive(it)) } }
-        })
-        onSaved()
+    @OptIn(ExperimentalUuidApi::class)
+    fun reviewHomework(groupId: String, marks: Map<String, Boolean>, suggestionIds: List<String>, onSaved: () -> Unit) {
+        val snapshot = currentState()
+        if (!snapshot.isReadyFor(groupId) || snapshot.streakBusy) return
+        val submission = pendingStreakSubmissions.getOrPut(groupId) {
+            HomeworkStreakSubmission(Uuid.random().toString(), marks.toPersistentMap(), suggestionIds.toPersistentList())
+        }
+        mutableState.value = snapshot.copy(group = null, pendingStreakSubmission = submission)
+        val version = groupLoadVersion
+        val clearSubmission = {
+            pendingStreakSubmissions.remove(groupId)
+            mutableState.value = mutableState.value.copy(pendingStreakSubmission = null)
+        }
+        updateStreaks(groupId, includeHomeworkSuggestions = true, onRejected = clearSubmission) {
+            client.postgrest.rpc("submit_group_homework_with_suggestions", buildJsonObject {
+                put("p_group_id", groupId)
+                put("p_submission_id", submission.id)
+                putJsonObject("p_marks") { submission.marks.forEach { (id, done) -> put(id, done) } }
+                putJsonArray("p_attempt_ids") { submission.suggestionIds.forEach { add(JsonPrimitive(it)) } }
+            })
+            if (version == groupLoadVersion) {
+                clearSubmission()
+                onSaved()
+            }
+        }
     }
 
     fun setStreak(groupId: String, studentId: String, value: Int) = updateStreaks(groupId, includeHomeworkSuggestions = true) {
@@ -228,7 +270,10 @@ class GroupDetailViewModel(
     }
 
     private fun updateStreaks(
-        groupId: String, includeHomeworkSuggestions: Boolean, change: (suspend () -> Unit)? = null
+        groupId: String,
+        includeHomeworkSuggestions: Boolean,
+        onRejected: () -> Unit = {},
+        change: (suspend () -> Unit)? = null
     ) {
         val snapshot = currentState()
         if (!snapshot.isReadyFor(groupId) || snapshot.streakBusy) return
@@ -264,17 +309,19 @@ class GroupDetailViewModel(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (cause: Exception) {
-                val current = mutableState.value
-                if (version == groupLoadVersion) mutableState.value = current.copy(
-                    streakBusy = false,
-                    streakError = when {
-                        changeSaved -> "Изменение сохранено, но не удалось обновить стрики. Повтори загрузку"
-                        (cause as? PostgrestRestException)?.code == "PT409" ->
-                            "Отметки уже изменились. Обнови стрики перед сохранением."
-                        change == null -> "Не удалось загрузить стрики"
-                        else -> "Не удалось сохранить изменение. Попробуй ещё раз"
-                    }
-                )
+                if (version == groupLoadVersion) {
+                    val code = (cause as? PostgrestRestException)?.code
+                    if (!changeSaved && code in setOf("PT409", "22023", "42501")) onRejected()
+                    mutableState.value = mutableState.value.copy(
+                        streakBusy = false,
+                        streakError = when {
+                            changeSaved -> "Изменение сохранено, но не удалось обновить стрики. Повтори загрузку"
+                            code == "PT409" -> "Отметки уже изменились. Обнови стрики перед сохранением."
+                            change == null -> "Не удалось загрузить стрики"
+                            else -> "Не удалось подтвердить сохранение. Попробуй ещё раз"
+                        }
+                    )
+                }
             }
         }
     }
@@ -373,7 +420,10 @@ class GroupDetailViewModel(
     fun load(groupId: String) {
         val version = ++groupLoadVersion
         cancelRequests()
-        mutableState.value = GroupDetailState(groupId = groupId)
+        mutableState.value = GroupDetailState(
+            groupId = groupId, pendingPublication = pendingPublications[groupId],
+            pendingStreakSubmission = pendingStreakSubmissions[groupId]
+        )
         dataScope.launch {
             try {
                 val (members, homeworkSource) = coroutineScope {
@@ -404,7 +454,8 @@ class GroupDetailViewModel(
                     repository.setParticipantCount(groupId, members.size)
                     mutableState.value = GroupDetailState(
                         groupId = groupId, loading = false, members = members,
-                        homeworkSource = homeworkSource
+                        homeworkSource = homeworkSource, pendingPublication = pendingPublications[groupId],
+                        pendingStreakSubmission = pendingStreakSubmissions[groupId]
                     )
                 }
             } catch (cause: Throwable) {
@@ -430,6 +481,8 @@ class GroupDetailViewModel(
     fun reset() {
         ++groupLoadVersion
         cancelRequests()
+        pendingPublications.clear()
+        pendingStreakSubmissions.clear()
         mutableState.value = GroupDetailState()
     }
 

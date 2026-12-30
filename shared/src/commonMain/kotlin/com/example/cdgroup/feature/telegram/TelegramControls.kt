@@ -1,9 +1,13 @@
 package com.example.cdgroup.feature.telegram
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -13,9 +17,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.unit.dp
+import com.example.cdgroup.ui.components.RoundedButton
+import com.example.cdgroup.ui.theme.LocalAppColors
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.postgrest.postgrest
@@ -187,9 +194,10 @@ internal class TelegramConnection(
 
 @Composable
 internal fun TelegramConnectionControl(
+    connection: TelegramConnection,
+    onRequestDisconnect: () -> Unit,
     entry: @Composable (String, String, Boolean, Boolean, () -> Unit) -> Unit
 ) {
-    val connection = rememberTelegramConnection()
     val uri = LocalUriHandler.current
     val current = connection.status
     val loading = connection.loading
@@ -215,11 +223,26 @@ internal fun TelegramConnectionControl(
         }
     }
     if (current?.connected == true) {
-        TextButton(
+        val coral = Color(0xFFEF4444)
+        val textColor = if (LocalAppColors.current.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+        RoundedButton(
+            onClick = onRequestDisconnect,
             enabled = !connection.busy,
-            modifier = Modifier.padding(horizontal = 20.dp),
-            onClick = connection::disconnect
-        ) { Text("Отключить Telegram") }
+            modifier = Modifier
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp)
+                .fillMaxWidth()
+                .height(42.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = coral.copy(alpha = 0.12f),
+                contentColor = textColor,
+                disabledContainerColor = coral.copy(alpha = 0.12f),
+                disabledContentColor = textColor.copy(alpha = 0.6f)
+            ),
+            border = BorderStroke(1.dp, coral.copy(alpha = 0.25f))
+        ) {
+            Text("Отключить Telegram")
+        }
     }
     connection.error?.let {
         Text(
