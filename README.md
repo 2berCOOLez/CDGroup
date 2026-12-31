@@ -16,7 +16,7 @@
     <img src="docs/readme/download-android-en.png" alt="Download CDGroup for Android" width="264" height="54">
   </a>
   &nbsp;
-  <a href="https://p18166-a52360.a8.d-f.pw/">
+  <a href="https://www.cdgroup.space/">
     <img src="docs/readme/open-web-en.png" alt="Open the CDGroup web app" width="264" height="54">
   </a>
 </p>
