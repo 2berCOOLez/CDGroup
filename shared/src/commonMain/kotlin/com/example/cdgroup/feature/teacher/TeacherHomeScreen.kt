@@ -1,5 +1,6 @@
 package com.example.cdgroup.feature.teacher
 
+import com.example.cdgroup.platform.rememberHomeworkArchiveNoticeStore
 import com.example.cdgroup.platform.restoreOpenGroup
 import com.example.cdgroup.platform.saveOpenGroup
 
@@ -63,6 +64,11 @@ fun TeacherHomeScreen(
     var failedPhotos by remember { mutableStateOf(emptyList<String>()) }
     var invitationErrors by remember { mutableStateOf(emptyMap<String, String>()) }
     var selectedGroupId by remember(accountEmail) { mutableStateOf(restoreOpenGroup(accountEmail)) }
+    val archiveNoticeStore = rememberHomeworkArchiveNoticeStore()
+    val archiveNoticeAccount = accountEmail.trim().lowercase()
+    var archiveNoticeAcknowledged by remember(archiveNoticeStore, archiveNoticeAccount) {
+        mutableStateOf(archiveNoticeStore.isAcknowledged(archiveNoticeAccount))
+    }
 
     ScreenHost(
         target = TeacherDestination(selectedGroupId, showAddDialog),
@@ -74,6 +80,10 @@ fun TeacherHomeScreen(
             GroupDetailScreen(
                 groupId = groupId, isTeacher = true, viewModel = groupDetailViewModel,
                 teacherHomeworkViewModel = homeworkViewModel,
+                onAcknowledgeArchiveNotice = if (archiveNoticeAcknowledged) null else ({
+                    archiveNoticeStore.acknowledge(archiveNoticeAccount)
+                    archiveNoticeAcknowledged = true
+                }),
                 onBack = { saveOpenGroup(accountEmail, null); selectedGroupId = null; viewModel.load() },
                 onParticipantClick = { userId -> onParticipantClick(groupId, userId) },
                 onInviteClick = { onInviteStudent(groupId) }

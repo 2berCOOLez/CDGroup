@@ -51,7 +51,6 @@ import com.example.cdgroup.feature.teacher.TeacherHomeworkViewModel
 import com.example.cdgroup.ui.navigation.ScreenHost
 
 private val Background = Color(0xFFF5F3EE)
-private val LoadingBackground = Color(0xFFF6F8FC)
 private val Ink = Color(0xFF1C211E)
 private val Muted = Color(0xFF737971)
 
@@ -118,12 +117,13 @@ fun AuthScreen(
         if (state.account != null && state.account?.consentRequired != true) profileViewModel.load()
     }
     if (state.restoringSession || (state.account != null && state.account?.consentRequired != true && !profileState.complete && profileState.loading)) {
-        Surface(Modifier.fillMaxSize(), color = LoadingBackground) {
+        val colors = LocalAppColors.current
+        Surface(Modifier.fillMaxSize(), color = colors.backgroundBase) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(32.dp),
-                    color = Ink,
-                    trackColor = Ink.copy(alpha = 0.16f),
+                    color = colors.primaryText,
+                    trackColor = colors.primaryText.copy(alpha = 0.16f),
                     strokeWidth = 3.dp
                 )
             }

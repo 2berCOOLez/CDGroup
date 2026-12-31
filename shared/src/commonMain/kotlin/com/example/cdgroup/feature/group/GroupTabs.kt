@@ -7,7 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -19,8 +21,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -29,7 +37,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.positionChange
@@ -53,10 +63,13 @@ import com.example.cdgroup.ui.components.GlassAccent
 import com.example.cdgroup.ui.components.GlassBackButton
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
+import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.theme.LocalAppColors
 import org.jetbrains.compose.resources.painterResource
 
 private val Muted = Color(0xFF63665F)
+private const val BunReasonLimit = 240
 private val RankingScoreStyle: TextStyle @Composable get() = TextStyle(
     color = GlassInk,
     fontSize = 21.sp,
@@ -76,7 +89,8 @@ internal fun GroupDetailLayout(
     state: GroupDetailState,
     canAdjustBuns: Boolean,
     onClearBunError: () -> Unit,
-    onAdjustBuns: (String, Int, () -> Unit) -> Unit,
+    onAdjustBuns: (String, Int, String?, () -> Unit) -> Unit,
+    onLoadBunHistory: suspend (String, BunHistoryEntry?) -> List<BunHistoryEntry>,
     onRetry: () -> Unit,
     onLoadBuns: () -> Unit,
     onLoadStreaks: () -> Unit,
@@ -146,7 +160,7 @@ internal fun GroupDetailLayout(
                 }
             }
         }
-        editingStudent?.let { student ->
+        editingStudent?.takeIf { canAdjustBuns }?.let { student ->
             BunAdjustmentDialog(
                 student = student,
                 balance = state.bunBalances?.get(student.userId) ?: 0,
@@ -154,9 +168,15 @@ internal fun GroupDetailLayout(
                 currencyName = state.currencyName,
                 saving = state.updatingBuns || state.loadingBuns,
                 error = state.bunUpdateError,
-                pendingDelta = state.pendingBunDeltas[student.userId],
+                pending = state.pendingBunAdjustments[student.userId],
+                onLoadHistory = { onLoadBunHistory(student.userId, it) },
                 onDismiss = { editingStudent = null },
-                onAdjust = { delta, onSaved -> onAdjustBuns(student.userId, delta) { haptics.play(if (delta > 0) HapticCue.Reward else HapticCue.Success); onSaved() } }
+                onAdjust = { delta, reason, onSaved ->
+                    onAdjustBuns(student.userId, delta, reason) {
+                        haptics.play(if (delta > 0) HapticCue.Reward else HapticCue.Success)
+                        onSaved()
+                    }
+                }
             )
         }
     }
@@ -430,22 +450,107 @@ private fun BunAdjustmentDialog(
     currencyName: String,
     saving: Boolean,
     error: String?,
-    pendingDelta: Int?,
+    pending: PendingBunAdjustment?,
+    onLoadHistory: suspend (BunHistoryEntry?) -> List<BunHistoryEntry>,
     onDismiss: () -> Unit,
-    onAdjust: (Int, () -> Unit) -> Unit
+    onAdjust: (Int, String?, () -> Unit) -> Unit
 ) {
-    GroupNumberDialog(
-        student = student,
-        heading = "ИЗМЕНИТЬ БАЛАНС",
-        label = "Баланс · $currencyName",
-        symbol = emoji,
-        currentValue = balance,
-        saving = saving,
-        onDismiss = onDismiss,
-        onSave = { onAdjust(pendingDelta ?: (it - balance), onDismiss) },
-        retryOnly = pendingDelta != null,
-        error = if (pendingDelta != null) {
-            "Предыдущее изменение ${if (pendingDelta > 0) "+" else ""}$pendingDelta не подтверждено. Нажмите «Повторить», чтобы проверить результат."
-        } else error
+    var reason by rememberSaveable(student.userId) { mutableStateOf("") }
+    var showHistory by rememberSaveable(student.userId) { mutableStateOf(false) }
+    var savedValueRevision by rememberSaveable(student.userId) { mutableIntStateOf(0) }
+    val adjustmentState = rememberSaveableStateHolder()
+    if (showHistory) {
+        BunHistoryDialog(student, emoji, onLoadHistory, onDismiss = { showHistory = false })
+        return
+    }
+    val pendingDelta = pending?.delta
+    adjustmentState.SaveableStateProvider(student.userId) {
+        GroupNumberDialog(
+            student = student,
+            heading = "ИЗМЕНИТЬ БАЛАНС",
+            label = "Баланс · $currencyName",
+            symbol = emoji,
+            currentValue = balance,
+            saving = saving,
+            onDismiss = onDismiss,
+            onSave = { value ->
+                val adjustmentReason = if (pending != null) pending.reason else reason
+                onAdjust(pendingDelta ?: (value - balance), adjustmentReason) {
+                    reason = ""
+                    savedValueRevision++
+                }
+            },
+            retryOnly = pendingDelta != null,
+            savedValueRevision = savedValueRevision,
+            error = if (pendingDelta != null) {
+                "Предыдущее изменение ${if (pendingDelta > 0) "+" else ""}$pendingDelta не подтверждено. Нажмите «Повторить», чтобы проверить результат."
+            } else error
+        ) {
+            BunReasonField(
+                value = if (pending != null) pending.reason.orEmpty() else reason,
+                onValueChange = { if (it.length <= BunReasonLimit) reason = it },
+                enabled = !saving && pending == null
+            )
+            val colors = LocalAppColors.current
+            RoundedButton(
+                onClick = { showHistory = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = !saving,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, colors.cardBorder),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.subtleFill,
+                    contentColor = colors.primaryText,
+                    disabledContainerColor = colors.subtleFill,
+                    disabledContentColor = colors.secondaryText
+                ),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Icon(Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("История операций", Modifier.weight(1f).padding(horizontal = 10.dp))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BunReasonField(value: String, onValueChange: (String) -> Unit, enabled: Boolean) {
+    val colors = LocalAppColors.current
+    val shape = RoundedCornerShape(16.dp)
+    var focused by remember { mutableStateOf(false) }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
+        textStyle = MaterialTheme.typography.bodyLarge.copy(
+            color = if (enabled) colors.primaryText else colors.secondaryText
+        ),
+        cursorBrush = SolidColor(colors.accentBlue),
+        maxLines = 3,
+        decorationBox = { input ->
+            Column(
+                Modifier.fillMaxWidth().background(colors.subtleFill, shape)
+                    .border(1.dp, colors.cardBorder, shape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "Причина (необязательно)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (enabled && focused) colors.accentBlue else colors.secondaryText
+                )
+                Box(Modifier.fillMaxWidth()) { input() }
+                if (enabled && focused && value.isNotEmpty()) {
+                    Text(
+                        "${value.length}/$BunReasonLimit",
+                        modifier = Modifier.align(Alignment.End),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.secondaryText
+                    )
+                }
+            }
+        }
     )
 }

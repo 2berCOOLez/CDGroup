@@ -111,7 +111,7 @@ data class GroupDetailState(
     val bunLoadFailed: Boolean = false,
     val updatingBuns: Boolean = false,
     val bunUpdateError: String? = null,
-    val pendingBunDeltas: PersistentMap<String, Int> = persistentMapOf(),
+    val pendingBunAdjustments: PersistentMap<String, PendingBunAdjustment> = persistentMapOf(),
     val streaks: HomeworkStreaks? = null,
     val streakBusy: Boolean = false,
     val pendingStreakSubmission: HomeworkStreakSubmission? = null,
@@ -326,10 +326,10 @@ class GroupDetailViewModel(
         }
     }
 
-    private fun pendingBunDeltas(groupId: String): PersistentMap<String, Int> {
+    private fun pendingBunAdjustments(groupId: String): PersistentMap<String, PendingBunAdjustment> {
         val actor = client.auth.currentUserOrNull()?.id ?: return persistentMapOf()
         return mutableState.value.members.mapNotNull { member ->
-            bunAdjustments.pending(actor, groupId, member.userId)?.let { member.userId to it.delta }
+            bunAdjustments.pending(actor, groupId, member.userId)?.let { member.userId to it }
         }.toMap().toPersistentMap()
     }
 
@@ -349,7 +349,7 @@ class GroupDetailViewModel(
                             .toMap().toPersistentMap(),
                         bunPlaces = ranking.associate { it.studentId to it.place }.toPersistentMap(),
                         loadingBuns = false,
-                        pendingBunDeltas = pendingBunDeltas(groupId)
+                        pendingBunAdjustments = pendingBunAdjustments(groupId)
                     )
                 }
             } catch (cause: CancellationException) {
@@ -362,11 +362,22 @@ class GroupDetailViewModel(
         }
     }
 
+    internal suspend fun loadBunHistory(groupId: String, studentId: String, before: BunHistoryEntry?): List<BunHistoryEntry> =
+        client.postgrest.rpc("get_group_bun_history", buildJsonObject {
+            put("p_group_id", groupId)
+            put("p_student_id", studentId)
+            if (before != null) {
+                put("p_before_at", before.createdAt)
+                put("p_before_operation", before.operationId)
+                put("p_before_actor", before.actorId)
+            }
+        }).decodeList<BunHistoryEntry>()
+
     fun clearBunUpdateError() {
         mutableState.value = mutableState.value.copy(bunUpdateError = null)
     }
 
-    fun adjustBuns(studentId: String, delta: Int, onSuccess: () -> Unit) {
+    fun adjustBuns(studentId: String, delta: Int, reason: String?, onSuccess: () -> Unit) {
         val snapshot = currentState()
         val groupId = snapshot.groupId ?: return
         if (!snapshot.isReadyFor(groupId) || snapshot.loadingBuns || snapshot.updatingBuns || delta == 0) return
@@ -376,13 +387,13 @@ class GroupDetailViewModel(
         dataScope.launch {
             var saved = false
             try {
-                val balance = bunAdjustments.adjust(actor, groupId, studentId, delta)
+                val balance = bunAdjustments.adjust(actor, groupId, studentId, delta, reason)
                 saved = true
                 if (version == groupLoadVersion) {
                     val current = mutableState.value
                     mutableState.value = current.copy(
                         bunBalances = (current.bunBalances ?: persistentMapOf()).put(balance.studentId, balance.balance),
-                        pendingBunDeltas = pendingBunDeltas(groupId)
+                        pendingBunAdjustments = pendingBunAdjustments(groupId)
                     )
                     onSuccess()
                 }
@@ -408,8 +419,8 @@ class GroupDetailViewModel(
                     mutableState.value = current.copy(
                         updatingBuns = false,
                         bunLoadFailed = saved,
-                        pendingBunDeltas = runCatching { pendingBunDeltas(groupId) }
-                            .getOrDefault(current.pendingBunDeltas),
+                        pendingBunAdjustments = runCatching { pendingBunAdjustments(groupId) }
+                            .getOrDefault(current.pendingBunAdjustments),
                         bunUpdateError = if (saved) null else "Не удалось подтвердить изменение. Повторите попытку"
                     )
                 }

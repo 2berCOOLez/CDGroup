@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -59,13 +60,21 @@ internal fun GroupNumberDialog(
     onDismiss: () -> Unit,
     onSave: (Int) -> Unit,
     error: String? = null,
-    retryOnly: Boolean = false
+    retryOnly: Boolean = false,
+    savedValueRevision: Int? = null,
+    extraContent: @Composable () -> Unit = {}
 ) {
     val colors = LocalAppColors.current
     val closeBackground = if (colors.isDark) Color.White.copy(alpha = 0.08f) else NumberBackground
     val closeInk = if (colors.isDark) Color(0xFFE2E8F0) else Muted
-    val initialText = currentValue?.toString().orEmpty()
-    var input by remember(student.userId) { mutableStateOf(TextFieldValue(initialText)) }
+    var input by rememberSaveable(
+        student.userId,
+        savedValueRevision,
+        currentValue.takeIf { savedValueRevision != null },
+        stateSaver = TextFieldValue.Saver
+    ) {
+        mutableStateOf(TextFieldValue(currentValue?.toString().orEmpty()))
+    }
     val value = input.text.toIntOrNull()
     val hasChanges = value != currentValue
     val canSave = !saving && value != null && currentValue != null && (hasChanges || retryOnly)
@@ -163,6 +172,7 @@ internal fun GroupNumberDialog(
                         )
                     }
                 }
+                extraContent()
                 when {
                     saving -> Text("Сохраняем…", color = Muted, fontSize = 12.sp)
                     error != null -> {

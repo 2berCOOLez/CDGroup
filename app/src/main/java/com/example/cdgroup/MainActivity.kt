@@ -10,15 +10,18 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.cdgroup.feature.auth.PendingRegistration
 import com.example.cdgroup.feature.group.BunOperationStore
+import com.example.cdgroup.feature.common.LocalAppUpdateSettings
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
+    private val updates = AndroidAppUpdates(this)
     private var appliedSplashTheme: Int? = null
     private val confirmation = EmailConfirmation(
         BuildConfig.EMAIL_CONFIRMATION_HOST.takeIf { it.isNotEmpty() }
@@ -37,8 +40,15 @@ class MainActivity : ComponentActivity() {
         val registration = AndroidPendingRegistration(getSharedPreferences("pending_registration", MODE_PRIVATE))
         if (savedInstanceState == null) handleEmailConfirmation(intent)
         val bunOperations = AndroidBunOperationStore(getSharedPreferences("bun_operations", MODE_PRIVATE))
+        updates.onCreate(savedInstanceState)
         setContent {
-            CDGroupApp(registration, confirmation, bunOperations, onThemeChanged = ::updateSystemBars)
+            CompositionLocalProvider(LocalAppUpdateSettings provides updates.settings) {
+                CDGroupApp(
+                    registration, confirmation, bunOperations,
+                    onThemeChanged = ::updateSystemBars,
+                    overlay = { updates.Dialog() }
+                )
+            }
         }
     }
 
@@ -67,6 +77,11 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = !isDarkTheme
             isAppearanceLightNavigationBars = !isDarkTheme
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        updates.saveState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {

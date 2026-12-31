@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.layout.heightIn
@@ -49,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlin.time.Instant
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,6 +79,9 @@ import com.example.cdgroup.ui.components.RoundedButton
 import com.example.cdgroup.ui.theme.LocalAppColors
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlin.time.Clock
 
 private val HomeworkActionShape = RoundedCornerShape(16.dp)
@@ -83,6 +89,49 @@ private val HomeworkActionPadding = PaddingValues(horizontal = 14.dp, vertical =
 private val HomeworkSecondaryBackground = Color(0xFFF1F5F9)
 private val HomeworkSecondaryText = Color(0xFF475569)
 private val HomeworkDisabledBackground = Color(0xFFE2E8F0)
+
+internal const val HomeworkArchiveRetentionNotice =
+    "В архиве хранятся три предыдущих задания. Более старые задания и ответы удаляются."
+
+@Composable
+internal fun HomeworkArchiveNoticeDialog(onAcknowledge: () -> Unit, onDismiss: () -> Unit) {
+    val colors = LocalAppColors.current
+    GlassDialog(
+        onDismissRequest = onDismiss,
+        maxWidth = 400.dp,
+        backgroundOpacity = 0.97f,
+        backgroundBaseColor = if (colors.isDark) colors.dialogSurface else HomeworkSecondaryBackground
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            HomeworkWarningIcon()
+            Text("Архив домашних заданий", color = colors.primaryText, fontSize = 22.sp,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text(
+                "В архиве остаются три предыдущих задания. При публикации нового задания более старые удаляются вместе с ответами и результатами проверки.",
+                color = colors.secondaryText, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center
+            )
+            RoundedButton(
+                onClick = onAcknowledge,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = HomeworkActionShape,
+                colors = ButtonDefaults.buttonColors(containerColor = GlassAccent, contentColor = Color.White)
+            ) { Text("Понятно", fontWeight = FontWeight.SemiBold) }
+        }
+    }
+}
+
+@Composable
+private fun HomeworkWarningIcon() {
+    val dark = LocalAppColors.current.isDark
+    val fill = if (dark) Color(0xFFF87171).copy(alpha = 0.16f) else Color(0xFFFFE9E6)
+    Box(Modifier.size(52.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(painterResource(Res.drawable.ic_warning), null, tint = if (dark) Color(0xFFF87171) else Color(0xFFB3261E))
+    }
+}
 
 @Composable
 internal fun GroupHomeworkSection(
@@ -93,8 +142,8 @@ internal fun GroupHomeworkSection(
     onRetry: () -> Unit,
     onRefresh: (() -> Unit) -> Unit,
     studentCount: Int,
-    onLoadMore: () -> Unit,
     onReview: (TeacherHomeworkEntry) -> Unit,
+    onEdit: (TeacherHomeworkEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -130,6 +179,8 @@ internal fun GroupHomeworkSection(
             }
             homework.current == null -> Text("Пока нет заданий", color = GlassMuted, fontSize = 14.sp)
             else -> {
+                val entry = homework.current
+                val assignment = entry.assignment
                 Column(Modifier.fillMaxWidth()) {
                     AnimatedVisibility(
                         visible = published,
@@ -142,10 +193,23 @@ internal fun GroupHomeworkSection(
                         )
                     }
                     HomeworkContent(
-                        homework.current.assignment, postedAt = homework.current.postedAt,
+                        assignment, postedAt = entry.postedAt,
                         compactDiscord = true, current = true, showDeadline = false,
+                        headerAction = if (assignment.discordUrl == null) ({
+                            val colors = LocalAppColors.current
+                            RoundedButton(
+                                onClick = { onEdit(entry) },
+                                modifier = Modifier.size(32.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.subtleFill, contentColor = colors.secondaryText
+                                ),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(Icons.Outlined.Edit, "Редактировать текст задания", Modifier.size(18.dp))
+                            }
+                        }) else null,
                         afterDetails = {
-                            val assignment = homework.current.assignment
                             val groupId = homework.groupId
                             if (groupId != null) {
                                 key(groupId, assignment.messageId) {
@@ -157,7 +221,7 @@ internal fun GroupHomeworkSection(
                                 }
                             }
                             if (assignment.acceptsSubmissions) {
-                                HomeworkReviewButton(homework.current, studentCount, onReview, fullWidth = true)
+                                HomeworkReviewButton(entry, studentCount, onReview, fullWidth = true)
                             }
                         }
                     )
@@ -169,7 +233,7 @@ internal fun GroupHomeworkSection(
                 }
                 if (homework.archive.isNotEmpty()) {
                     HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
-                    key(homework.groupId) { PreviousHomework(homework, studentCount, onLoadMore, onReview) }
+                    key(homework.groupId) { PreviousHomework(homework.archive, studentCount, onReview, onEdit) }
                 }
             }
         }
@@ -178,12 +242,11 @@ internal fun GroupHomeworkSection(
 
 @Composable
 private fun PreviousHomework(
-    homework: TeacherHomeworkState,
+    archive: List<TeacherHomeworkEntry>,
     studentCount: Int,
-    onLoadMore: () -> Unit,
-    onReview: (TeacherHomeworkEntry) -> Unit
+    onReview: (TeacherHomeworkEntry) -> Unit,
+    onEdit: (TeacherHomeworkEntry) -> Unit
 ) {
-    val archive = homework.archive
     var expanded by rememberSaveable { mutableStateOf(false) }
     val rotation = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
@@ -221,6 +284,7 @@ private fun PreviousHomework(
                 Modifier.padding(top = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(HomeworkArchiveRetentionNotice, color = GlassMuted, fontSize = 13.sp)
                 presentations.forEach { (entry, presentation) ->
                     key(entry.assignment.messageId) {
                         HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
@@ -229,17 +293,11 @@ private fun PreviousHomework(
                             presentation = presentation
                         )
                         if (entry.assignment.acceptsSubmissions) HomeworkReviewButton(entry, studentCount, onReview)
+                        if (entry.assignment.discordUrl == null) {
+                            HomeworkWorkButton("Редактировать текст", { onEdit(entry) })
+                        }
                     }
                 }
-                if (homework.archiveHasMore) HomeworkWorkButton(
-                    when {
-                        homework.archiveLoading -> "Загружаем…"
-                        homework.archiveError -> "Повторить загрузку"
-                        else -> "Показать ещё"
-                    },
-                    onClick = onLoadMore,
-                    enabled = !homework.loading && !homework.archiveLoading
-                )
             }
         }
     }
@@ -341,12 +399,7 @@ internal fun GroupHomeworkEditor(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Box(
-                        Modifier.size(52.dp).background(Color(0xFFFFE9E6), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(painterResource(Res.drawable.ic_warning), null, tint = Color(0xFFB3261E))
-                    }
+                    HomeworkWarningIcon()
                     Text("Сбросить черновик?", color = GlassInk, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     Text(
                         "Задание ещё не опубликовано. Если закрыть окно, введённый текст будет удалён.",
@@ -435,8 +488,9 @@ internal fun GroupHomeworkEditor(
                         ) { Text("Отмена") }
                         RoundedButton(
                             onClick = {
-                                if (pending != null || deadline == null || deadline > Clock.System.now()) onPublish(pending?.content ?: content, deadline)
-                                else deadlineExpired = true
+                                if (pending != null || deadline == null || deadline > Clock.System.now()) {
+                                    onPublish(pending?.content ?: content, deadline)
+                                } else deadlineExpired = true
                             },
                             enabled = !publishing && (pending != null || content.isNotBlank() && !deadlineExpired),
                             shape = HomeworkActionShape,
@@ -457,6 +511,56 @@ internal fun GroupHomeworkEditor(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun EditHomeworkContentDialog(
+    entry: TeacherHomeworkEntry,
+    onSave: suspend (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConflict: () -> Unit
+) {
+    val original = entry.assignment.content
+    var content by rememberSaveable(entry.assignment.messageId) { mutableStateOf(original) }
+    var saving by remember { mutableStateOf(false) }
+    var conflict by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    HomeworkWorkDialog("Редактировать задание", onDismiss, busy = saving) {
+        HomeworkWorkField("Текст задания", content, { content = it }, GroupRules.homeworkMaxLength, !saving, minLines = 4)
+        error?.let { HomeworkWorkError(it) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HomeworkWorkButton("Отмена", onDismiss, Modifier.weight(1f), enabled = !saving)
+            HomeworkWorkButton(
+                if (saving) "Сохраняем…" else "Сохранить",
+                onClick = {
+                    saving = true
+                    error = null
+                    scope.launch {
+                        try {
+                            onSave(content)
+                            onDismiss()
+                        } catch (cause: CancellationException) {
+                            throw cause
+                        } catch (cause: Exception) {
+                            conflict = (cause as? PostgrestRestException)?.code == "PT409"
+                            if (conflict) {
+                                error = "Задание изменилось или удалено. Открой его заново, чтобы увидеть актуальный текст."
+                                onConflict()
+                            } else {
+                                error = "Не удалось сохранить текст. Попробуй ещё раз."
+                            }
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                primary = true,
+                enabled = !saving && !conflict && content.isNotBlank() && content.trim() != original
+            )
         }
     }
 }

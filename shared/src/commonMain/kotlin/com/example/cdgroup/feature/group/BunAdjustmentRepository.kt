@@ -8,6 +8,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.uuid.Uuid
@@ -20,7 +22,7 @@ interface BunOperationStore {
 }
 
 @Serializable
-data class PendingBunAdjustment(val id: String, val delta: Int)
+data class PendingBunAdjustment(val id: String, val delta: Int, val reason: String? = null)
 
 @Serializable
 data class BunBalance(@SerialName("student_id") val studentId: String, val balance: Int)
@@ -39,6 +41,7 @@ class BunAdjustmentRepository(
             put("p_student_id", student)
             put("p_delta", operation.delta)
             put("p_operation_id", operation.id)
+            put("p_reason", operation.reason?.let(::JsonPrimitive) ?: JsonNull)
         }).decodeSingle<BunBalance>()
     })
 
@@ -48,14 +51,18 @@ class BunAdjustmentRepository(
     fun pending(actor: String, group: String, student: String): PendingBunAdjustment? =
         store.read(key(actor, group, student))?.let { Json.decodeFromString<PendingBunAdjustment>(it) }
 
-    suspend fun adjust(actor: String, group: String, student: String, delta: Int): BunBalance = requests.withLock {
-        store.locked(key(actor, group, student)) { adjustLocked(actor, group, student, delta) }
+    suspend fun adjust(actor: String, group: String, student: String, delta: Int, reason: String? = null): BunBalance = requests.withLock {
+        store.locked(key(actor, group, student)) { adjustLocked(actor, group, student, delta, reason) }
     }
 
-    private suspend fun adjustLocked(actor: String, group: String, student: String, delta: Int): BunBalance {
+    private suspend fun adjustLocked(actor: String, group: String, student: String, delta: Int, reason: String?): BunBalance {
         require(delta != 0)
         val key = key(actor, group, student)
-        val operation = pending(actor, group, student) ?: PendingBunAdjustment(Uuid.random().toString(), delta).also {
+        val operation = pending(actor, group, student) ?: PendingBunAdjustment(
+            id = Uuid.random().toString(),
+            delta = delta,
+            reason = reason?.trim()?.takeIf { it.isNotEmpty() }
+        ).also {
             // Never send a mutation until its retry identity survives a restart.
             store.write(key, Json.encodeToString(it))
         }

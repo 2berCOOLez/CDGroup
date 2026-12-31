@@ -67,7 +67,9 @@ Thumbs.db
 Desktop.ini
 
 /discord-bot/
-/docs/
+/docs/*
+!/docs/screenshots/
+!/docs/readme/
 /deploy/*
 !/deploy/telegram/
 /deploy/telegram/*

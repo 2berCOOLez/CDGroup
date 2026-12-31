@@ -38,6 +38,7 @@ data class HomeworkAttempt(
 @Immutable
 data class HomeworkAssignmentKey(val groupId: String, val messageId: String)
 
+internal const val PreviousHomeworkLimit = 3
 internal const val HomeworkAnswerLimit = 4000
 internal const val HomeworkAnswerUrlLimit = 2048
 internal const val HomeworkReviewCommentLimit = 2000

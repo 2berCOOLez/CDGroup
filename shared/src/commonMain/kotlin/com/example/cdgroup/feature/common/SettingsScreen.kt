@@ -33,10 +33,19 @@ import com.example.cdgroup.resources.*
 import com.example.cdgroup.ui.theme.*
 import com.example.cdgroup.ui.components.GlassBackButton
 import com.example.cdgroup.ui.components.GlassInk
+import com.example.cdgroup.config.AppVersionName
 import com.example.cdgroup.ui.components.glassCard
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
+
+class AppUpdateSettings(
+    val versionName: String,
+    val checking: Boolean,
+    val check: () -> Unit
+)
+
+val LocalAppUpdateSettings = staticCompositionLocalOf<AppUpdateSettings?> { null }
 
 private val SettingsBlue: Color @Composable get() = LocalAppColors.current.accentBlue
 private val SettingsMuted: Color @Composable get() = LocalAppColors.current.secondaryText
@@ -50,6 +59,7 @@ internal fun SettingsScreen(
     onRetryDocuments: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+    val updates = LocalAppUpdateSettings.current
     val theme = LocalThemePreference.current
     val haptics = LocalAppHaptics.current
     val snackbar = remember { SnackbarHostState() }
@@ -121,6 +131,16 @@ internal fun SettingsScreen(
                     SettingsLink(Res.drawable.ic_support, "Написать в поддержку", onClick = soon)
                 }
                 SettingsCard("О приложении") {
+                    if (updates != null) {
+                        SettingsLink(
+                            Res.drawable.ic_document,
+                            "Проверить обновления",
+                            onClick = updates.check,
+                            enabled = !updates.checking,
+                            loading = updates.checking
+                        )
+                        SettingsDivider()
+                    }
                     SettingsLink(Res.drawable.ic_document, "Политика обработки персональных данных", onClick = {
                         legalRelease?.let { openDocument(LegalDocument("Политика обработки персональных данных", it.policyText)) }
                     }, enabled = legalRelease != null)
@@ -140,7 +160,7 @@ internal fun SettingsScreen(
                         }
                     }
                 }
-                Text("CDGroup • Версия 2.2.1", Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 28.dp),
+                Text("CDGroup • Версия ${updates?.versionName ?: AppVersionName}", Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp, bottom = 28.dp),
                     color = SettingsMuted, fontSize = 12.sp)
             }
         }

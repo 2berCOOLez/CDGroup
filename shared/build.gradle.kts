@@ -75,6 +75,22 @@ val generateSupabaseConfig by tasks.registering(GenerateSupabaseConfig::class) {
     outputDirectory.set(layout.buildDirectory.dir("generated/supabaseConfig"))
 }
 
+val versionSources = layout.buildDirectory.dir("generated/appVersion")
+val generateAppVersion by tasks.registering {
+    val versionName = providers.gradleProperty("cdgroupVersion").get()
+    val outputDirectory = versionSources
+    inputs.property("versionName", versionName)
+    outputs.dir(outputDirectory)
+    doLast {
+        val source = outputDirectory.get().file("AppVersion.kt").asFile
+        source.parentFile.mkdirs()
+        source.writeText(
+            "package com.example.cdgroup.config\n\n" +
+                "internal const val AppVersionName = \"$versionName\"\n"
+        )
+    }
+}
+
 kotlin {
     android {
         namespace = "com.example.cdgroup.shared"
@@ -94,6 +110,7 @@ kotlin {
     sourceSets {
         commonMain {
             kotlin.srcDir(generateSupabaseConfig.flatMap { it.outputDirectory })
+            kotlin.srcDir(files(versionSources).builtBy(generateAppVersion))
             dependencies {
                 implementation(libs.compose.multiplatform.runtime)
                 implementation(libs.compose.multiplatform.foundation)
@@ -101,6 +118,7 @@ kotlin {
                 implementation(libs.compose.multiplatform.resources)
                 implementation(libs.compose.multiplatform.material3)
                 implementation(libs.compose.material.icons.core)
+                implementation(libs.compose.material.icons.extended)
                 implementation(libs.lifecycle.multiplatform.viewmodel.compose)
                 implementation(libs.lifecycle.multiplatform.runtime.compose)
                 api(libs.kotlinx.collections.immutable)

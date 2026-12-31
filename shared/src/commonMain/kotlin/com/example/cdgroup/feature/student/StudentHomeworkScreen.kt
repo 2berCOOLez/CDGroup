@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.cdgroup.feature.group.HomeworkAssignmentKey
+import com.example.cdgroup.feature.group.HomeworkArchiveRetentionNotice
 import com.example.cdgroup.feature.group.HomeworkWorkError
 import com.example.cdgroup.ui.theme.LocalAppColors
 import com.example.cdgroup.feature.group.GroupBadgeColor
@@ -154,13 +155,17 @@ internal fun StudentHomeworkArchiveScreen(
     state: StudentGroupsState,
     viewModel: StudentGroupsViewModel,
     onBack: () -> Unit,
-    onLoadMore: () -> Unit
+    onRetry: () -> Unit
 ) {
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.homeworkPage()) {
             HomeworkHeader("Архив", "К домашним заданиям", onBack, subtitle = archive?.groupName)
-            if (archive != null && archive.assignments.isEmpty() && !archive.loading && !archive.error && !archive.hasMore) {
+            Text(
+                HomeworkArchiveRetentionNotice, Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp),
+                color = GlassMuted, fontSize = 13.sp
+            )
+            if (archive != null && archive.assignments.isEmpty() && !archive.loading && !archive.error) {
                 Box(
                     Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp, vertical = 12.dp),
                     contentAlignment = Alignment.Center
@@ -202,11 +207,8 @@ internal fun StudentHomeworkArchiveScreen(
                     when {
                         archive == null -> Text("Архив недоступен", color = GlassMuted)
                         archive.loading -> Text("Загружаем задания…", color = GlassMuted)
-                        archive.error -> TextButton(onClick = onLoadMore, enabled = state.savingHomework == null) {
+                        archive.error -> TextButton(onClick = onRetry, enabled = state.savingHomework == null) {
                             Text("Не удалось загрузить архив. Повторить", color = GlassAccent)
-                        }
-                        archive.hasMore -> TextButton(onClick = onLoadMore, enabled = state.savingHomework == null) {
-                            Text("Показать ещё", color = GlassAccent)
                         }
                     }
                 }
@@ -410,6 +412,7 @@ internal fun HomeworkContent(
     current: Boolean = false,
     presentation: HomeworkPresentation? = null,
     showDeadline: Boolean = true,
+    headerAction: (@Composable () -> Unit)? = null,
     afterDetails: (@Composable () -> Unit)? = null,
     completion: (@Composable () -> Unit)? = null
 ) {
@@ -426,7 +429,18 @@ internal fun HomeworkContent(
             HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
         }
         display.date?.let { date ->
-            Text(if (current) "$date • Актуальное" else date, color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (current) "$date • Актуальное" else date,
+                    modifier = Modifier.weight(1f).padding(end = if (headerAction != null) 8.dp else 0.dp),
+                    color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium
+                )
+                headerAction?.invoke()
+            }
         }
         HomeworkAssignmentDetails(assignment, display, showDeadline)
         afterDetails?.invoke()

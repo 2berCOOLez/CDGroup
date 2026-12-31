@@ -66,12 +66,14 @@ fun CDGroupApp(
     confirmation: EmailConfirmation,
     bunOperationStore: BunOperationStore,
     modifier: Modifier = Modifier,
-    onThemeChanged: (Boolean) -> Unit = {}
+    onThemeChanged: (Boolean) -> Unit = {},
+    overlay: @Composable () -> Unit = {}
 ) {
     if (SupabaseConfig.url.isEmpty()) {
         CDGroupTheme(darkTheme = isSystemInDarkTheme()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Подключение к CDGroup не настроено")
+                overlay()
             }
         }
         return
@@ -109,6 +111,7 @@ fun CDGroupApp(
             Box(Modifier.fillMaxSize()) {
                 AnimatedMeshBackground(Modifier.matchParentSize())
                 AuthScreen(auth, profile, groups, studentGroups, groupDetail, teacherHomework, recovery, modifier)
+                overlay()
             }
         }
     }

@@ -5,6 +5,7 @@ import com.example.cdgroup.feature.group.GroupMember
 import com.example.cdgroup.feature.group.HomeworkAssignmentKey
 import com.example.cdgroup.feature.group.HomeworkAttempt
 import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
+import com.example.cdgroup.feature.group.PreviousHomeworkLimit
 import com.example.cdgroup.feature.student.StudentHomework
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
@@ -28,10 +29,10 @@ data class TeacherHomeworkWork(val student: GroupMember, val attempt: HomeworkAt
 
 interface TeacherHomeworkRepository {
     suspend fun recent(groupId: String): List<TeacherHomeworkEntry>
-    suspend fun previous(groupId: String, beforeMessageId: String): List<TeacherHomeworkEntry>
     suspend fun work(groupId: String, messageId: String): List<TeacherHomeworkWork>
     suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt>
     suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt
+    suspend fun editContent(groupId: String, assignment: StudentHomework, content: String)
 }
 
 @Serializable
@@ -63,20 +64,13 @@ class SupabaseTeacherHomeworkRepository(private val client: SupabaseClient) : Te
         "message_id", "guild_id", "channel_id", "content", "attachment_names", "posted_at", "due_at", "accepts_submissions"
     )
 
-    // Current assignment and an initial page of previous assignments, with one lookahead row.
     override suspend fun recent(groupId: String): List<TeacherHomeworkEntry> =
         client.from("discord_homework").select(columns) {
             filter { eq("group_id", groupId) }
             order("posted_at", Order.DESCENDING)
             order("message_id", Order.DESCENDING)
-            limit(5)
+            limit(1 + PreviousHomeworkLimit.toLong())
         }.decodeList<TeacherHomeworkRow>().let { withSubmissionCounts(groupId, it) }
-
-    override suspend fun previous(groupId: String, beforeMessageId: String): List<TeacherHomeworkEntry> =
-        client.postgrest.rpc("get_previous_group_homework", buildJsonObject {
-            put("p_group_id", groupId)
-            put("p_before_message_id", beforeMessageId)
-        }).decodeList<TeacherHomeworkRow>().let { withSubmissionCounts(groupId, it) }
 
     private suspend fun withSubmissionCounts(groupId: String, rows: List<TeacherHomeworkRow>): List<TeacherHomeworkEntry> {
         val assignmentIds = rows.filter { it.acceptsSubmissions }.map { it.messageId }
@@ -101,4 +95,13 @@ class SupabaseTeacherHomeworkRepository(private val client: SupabaseClient) : Te
 
     override suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt =
         submissions.review(attempt, accept, comment)
+
+    override suspend fun editContent(groupId: String, assignment: StudentHomework, content: String) {
+        client.postgrest.rpc("edit_group_homework_content", buildJsonObject {
+            put("p_group_id", groupId)
+            put("p_message_id", assignment.messageId)
+            put("p_previous_content", assignment.content)
+            put("p_content", content)
+        })
+    }
 }

@@ -122,7 +122,7 @@ fun StudentHomeScreen(
                     screen = StudentScreen.Homework
                     viewModel.loadHomework()
                 },
-                onLoadMore = viewModel::loadMoreHomeworkArchive
+                onRetry = viewModel::loadHomeworkArchive
             )
             StudentScreen.Dashboard -> Box(Modifier.fillMaxSize()) {
                 StudentDashboard(

@@ -107,7 +107,8 @@ fun GroupDetailScreen(
     onBack: () -> Unit,
     onParticipantClick: (String) -> Unit,
     onInviteClick: () -> Unit = {},
-    teacherHomeworkViewModel: TeacherHomeworkViewModel? = null
+    teacherHomeworkViewModel: TeacherHomeworkViewModel? = null,
+    onAcknowledgeArchiveNotice: (() -> Unit)? = null
 ) {
     val haptics = LocalAppHaptics.current
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -122,6 +123,7 @@ fun GroupDetailScreen(
     val homeworkDraft = remember(groupId) { HomeworkDraft() }
     var showTelegram by remember(groupId) { mutableStateOf(false) }
     var showHomeworkEditor by remember(groupId) { mutableStateOf(false) }
+    var editAssignment by remember(groupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
     var reviewAssignment by remember(groupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
     var homeworkPublished by remember(groupId) { mutableStateOf(false) }
     LaunchedEffect(groupId, homeworkPublished) {
@@ -140,6 +142,7 @@ fun GroupDetailScreen(
         canAdjustBuns = isTeacher,
         onClearBunError = viewModel::clearBunUpdateError,
         onAdjustBuns = viewModel::adjustBuns,
+        onLoadBunHistory = { studentId, before -> viewModel.loadBunHistory(groupId, studentId, before) },
         onRetry = { viewModel.load(groupId) },
         onLoadBuns = { viewModel.loadBuns(groupId) },
         onLoadStreaks = { viewModel.loadStreaks(groupId, isTeacher) },
@@ -165,7 +168,8 @@ fun GroupDetailScreen(
     ) { bottomClearance, wide ->
         GroupOverview(
             state = state,
-            fieldsVisible = photoMenu == null && viewingPhoto == null && !showHomeworkEditor && reviewAssignment == null,
+            fieldsVisible = photoMenu == null && viewingPhoto == null && !showHomeworkEditor &&
+                reviewAssignment == null && editAssignment == null,
             isTeacher = isTeacher,
             onBack = goBack,
             onParticipantClick = onParticipantClick,
@@ -179,8 +183,8 @@ fun GroupDetailScreen(
             homeworkPublished = homeworkPublished,
             homeworkState = homeworkState ?: TeacherHomeworkState(groupId = groupId, loading = true),
             onRefreshHomework = { onSuccess -> teacherHomeworkViewModel?.load(groupId, onSuccess) },
-            onLoadMoreHomework = { teacherHomeworkViewModel?.loadMore() },
             onReviewHomework = { reviewAssignment = it },
+            onEditHomework = { editAssignment = it },
             bottomClearance = bottomClearance,
             wide = wide,
             onRetry = { state.groupId?.let(viewModel::load) },
@@ -201,6 +205,19 @@ fun GroupDetailScreen(
                 groupId, assignment, teacherHomeworkViewModel,
                 onAccepted = { viewModel.loadStreaks(groupId, includeHomeworkSuggestions = true) },
                 onDismiss = { reviewAssignment = null }
+            )
+        }
+    }
+    editAssignment?.let { assignment ->
+        if (isTeacher && teacherHomeworkViewModel != null) {
+            EditHomeworkContentDialog(
+                entry = assignment,
+                onSave = { content ->
+                    teacherHomeworkViewModel.editContent(groupId, assignment, content)
+                    haptics.play(HapticCue.Success)
+                },
+                onDismiss = { editAssignment = null },
+                onConflict = { teacherHomeworkViewModel.load(groupId) }
             )
         }
     }
@@ -226,7 +243,12 @@ fun GroupDetailScreen(
         )
     }
     viewingPhoto?.let { photo -> FullscreenPhotoViewer(photo, onDismiss = { viewingPhoto = null }) }
-    if (showHomeworkEditor && state.groupId == groupId) {
+    if (showHomeworkEditor && state.groupId == groupId && onAcknowledgeArchiveNotice != null) {
+        HomeworkArchiveNoticeDialog(
+            onAcknowledge = onAcknowledgeArchiveNotice,
+            onDismiss = { showHomeworkEditor = false }
+        )
+    } else if (showHomeworkEditor && state.groupId == groupId) {
         GroupHomeworkEditor(
             publishing = state.publishingHomework,
             error = state.homeworkPublishError,
@@ -258,8 +280,8 @@ private fun GroupOverview(
     homeworkPublished: Boolean,
     homeworkState: TeacherHomeworkState,
     onRefreshHomework: (() -> Unit) -> Unit,
-    onLoadMoreHomework: () -> Unit,
     onReviewHomework: (TeacherHomeworkEntry) -> Unit,
+    onEditHomework: (TeacherHomeworkEntry) -> Unit,
     bottomClearance: Dp,
     wide: Boolean,
     onRetry: () -> Unit,
@@ -460,8 +482,8 @@ private fun GroupOverview(
                             onRetry = onRetry,
                             onRefresh = onRefreshHomework,
                             studentCount = state.members.count { !it.isTeacher },
-                            onLoadMore = onLoadMoreHomework,
                             onReview = onReviewHomework,
+                            onEdit = onEditHomework,
                             modifier = Modifier.padding(top = OverviewSectionGap)
                         )
                     }

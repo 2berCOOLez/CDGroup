@@ -9,6 +9,7 @@ import com.example.cdgroup.feature.group.HomeworkAssignmentKey
 import com.example.cdgroup.feature.group.HomeworkAttempt
 import com.example.cdgroup.feature.group.HomeworkReviewStatus
 import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
+import com.example.cdgroup.feature.group.PreviousHomeworkLimit
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
@@ -28,7 +29,6 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -84,9 +84,7 @@ data class ArchivedStudentHomework(
 data class StudentHomeworkArchive(
     val groupId: String,
     val groupName: String,
-    val beforeMessageId: String? = null,
     val assignments: PersistentList<ArchivedStudentHomework> = persistentListOf(),
-    val hasMore: Boolean = true,
     val loading: Boolean = false,
     val error: Boolean = false
 )
@@ -115,8 +113,13 @@ internal data class HomeworkRow(
     fun archivedAssignment() = ArchivedStudentHomework(assignment(), postedAt?.let(Instant::parse), completed, attempt)
 
     fun group() = StudentHomeworkGroup(
-        checkNotNull(groupId), checkNotNull(groupName), assignment(), archiveCount, completed == true,
-        postedAt?.let(Instant::parse), attempt
+        id = checkNotNull(groupId),
+        name = checkNotNull(groupName),
+        current = assignment(),
+        archiveCount = archiveCount.coerceAtMost(PreviousHomeworkLimit.toLong()),
+        completed = completed == true,
+        postedAt = postedAt?.let(Instant::parse),
+        attempt = attempt
     )
 }
 
@@ -210,29 +213,23 @@ class StudentGroupsViewModel(
                 groupName = group.name
             )
         )
-        loadMoreHomeworkArchive()
+        loadHomeworkArchive()
         return true
     }
 
-    fun loadMoreHomeworkArchive() {
+    fun loadHomeworkArchive() {
         val snapshot = mutableState.value.homeworkArchive ?: return
-        if (snapshot.loading || !snapshot.hasMore || mutableState.value.savingHomework != null) return
+        if (snapshot.loading || mutableState.value.savingHomework != null) return
         mutableState.value = mutableState.value.copy(homeworkArchive = snapshot.copy(loading = true, error = false))
         archiveJob = dataScope.launch {
             try {
-                val page = client.postgrest.rpc("get_student_homework_archive_for_submission", buildJsonObject {
+                val assignments = client.postgrest.rpc("get_student_homework_archive_for_submission", buildJsonObject {
                     put("p_group_id", snapshot.groupId)
-                    put("p_before_message_id", snapshot.beforeMessageId?.let(::JsonPrimitive) ?: JsonNull)
-                }).decodeList<HomeworkRow>()
+                    put("p_before_message_id", JsonNull)
+                }).decodeList<HomeworkRow>().take(PreviousHomeworkLimit).map(HomeworkRow::archivedAssignment)
                 currentCoroutineContext().ensureActive()
-                val assignments = page.take(30).map(HomeworkRow::archivedAssignment)
                 mutableState.value = mutableState.value.copy(
-                    homeworkArchive = snapshot.copy(
-                        assignments = snapshot.assignments.addAll(assignments),
-                        beforeMessageId = assignments.lastOrNull()?.assignment?.messageId ?: snapshot.beforeMessageId,
-                        hasMore = page.size > assignments.size,
-                        error = false
-                    )
+                    homeworkArchive = snapshot.copy(assignments = assignments.toPersistentList(), error = false)
                 )
             } catch (cause: CancellationException) {
                 throw cause
