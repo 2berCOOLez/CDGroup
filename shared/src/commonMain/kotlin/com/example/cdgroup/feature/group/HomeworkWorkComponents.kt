@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -180,7 +181,8 @@ internal fun HomeworkAttemptContent(
     onLoadFile: HomeworkFileLoader,
     onPreviewFile: (HomeworkFile, ByteArray) -> Unit,
     showStatus: Boolean = true,
-    showComment: Boolean = true
+    showComment: Boolean = true,
+    compactAttachments: Boolean = false
 ) {
     val colors = LocalAppColors.current
     val uriHandler = LocalUriHandler.current
@@ -209,8 +211,21 @@ internal fun HomeworkAttemptContent(
             Text(attempt.url, color = colors.primaryText, fontSize = 13.sp)
             HomeworkWorkButton("Открыть ссылку", onClick = { uriHandler.openUri(attempt.url) })
         }
-        HomeworkPhotoAttachments(attempt.photoIds.map { HomeworkAnswerPhoto(it) }, attempt.id, onLoadPhoto, onPreviewPhoto)
-        HomeworkFileAttachments(attempt.files.map { HomeworkFileDraft(it) }, attempt.id, onLoadFile, onPreviewFile)
+        val photos = remember(attempt.photoIds) { attempt.photoIds.map { HomeworkAnswerPhoto(it) } }
+        val files = remember(attempt.files) { attempt.files.map { HomeworkFileDraft(it) } }
+        if (compactAttachments) {
+            if (photos.isNotEmpty() || files.isNotEmpty()) FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                HomeworkPhotoThumbnails(photos, attempt.id, onLoadPhoto, onPreviewPhoto, enabled = true, onRemove = null, tileSize = 80.dp)
+                HomeworkFileAttachments(files, attempt.id, onLoadFile, onPreviewFile, tiled = true)
+            }
+        } else {
+            HomeworkPhotoAttachments(photos, attempt.id, onLoadPhoto, onPreviewPhoto)
+            HomeworkFileAttachments(files, attempt.id, onLoadFile, onPreviewFile)
+        }
         if (showComment) HomeworkReviewComment(attempt)
     }
 }
@@ -232,6 +247,7 @@ internal fun HomeworkPreviousAttempts(
     onPreviewPhoto: (Photo) -> Unit,
     onLoadFile: HomeworkFileLoader,
     onPreviewFile: (HomeworkFile, ByteArray) -> Unit,
+    compactAttachments: Boolean = false,
     onLoad: suspend () -> List<HomeworkAttempt>
 ) {
     if (attempt.number <= 1) return
@@ -258,7 +274,9 @@ internal fun HomeworkPreviousAttempts(
         when {
             error -> HomeworkWorkButton("Повторить загрузку попыток", onClick = { retry++ })
             previous == null -> Text("Загружаем попытки…", color = LocalAppColors.current.secondaryText, fontSize = 13.sp)
-            else -> previous.orEmpty().forEach { HomeworkAttemptContent(it, onLoadPhoto, onPreviewPhoto, onLoadFile, onPreviewFile) }
+            else -> previous.orEmpty().forEach {
+                HomeworkAttemptContent(it, onLoadPhoto, onPreviewPhoto, onLoadFile, onPreviewFile, compactAttachments = compactAttachments)
+            }
         }
     }
 }

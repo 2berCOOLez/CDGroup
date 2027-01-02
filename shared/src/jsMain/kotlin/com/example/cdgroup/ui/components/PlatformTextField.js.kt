@@ -1,9 +1,11 @@
 package com.example.cdgroup.ui.components
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -106,10 +108,12 @@ internal actual fun PlatformTextField(
             Text(label, color = GlassMuted, fontSize = 12.sp,
                 modifier = Modifier.padding(start = 4.dp, bottom = 5.dp))
         }
+        // The interop wrapper can intercept taps even when its HTML field is hidden.
+        if (!active) Spacer(Modifier.height(height))
         // The visible HTML control receives the tap itself. Leave touch, selection,
         // clipboard and context-menu events to the browser, including on iPhone.
         HtmlElementView(
-            modifier = Modifier.fillMaxWidth().height(height),
+            modifier = if (active) Modifier.fillMaxWidth().height(height) else Modifier.size(0.dp),
             factory = {
                 (document.createElement("div") as HTMLDivElement).apply {
                     style.cssText = """

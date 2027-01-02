@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -40,7 +41,11 @@ import com.example.cdgroup.ui.navigation.ScreenHost
 
 private val UsernameSeparator = Regex("[\\s,]+")
 
-private data class TeacherDestination(val groupId: String?, val creatingGroup: Boolean)
+private data class TeacherDestination(
+    val groupId: String?,
+    val creatingGroup: Boolean,
+    val review: TeacherHomeworkEntry?
+)
 
 @Composable
 fun TeacherHomeScreen(
@@ -64,6 +69,8 @@ fun TeacherHomeScreen(
     var failedPhotos by remember { mutableStateOf(emptyList<String>()) }
     var invitationErrors by remember { mutableStateOf(emptyMap<String, String>()) }
     var selectedGroupId by remember(accountEmail) { mutableStateOf(restoreOpenGroup(accountEmail)) }
+    var reviewEntry by remember(accountEmail, selectedGroupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
+    val groupScreenState = rememberSaveableStateHolder()
     val archiveNoticeStore = rememberHomeworkArchiveNoticeStore()
     val archiveNoticeAccount = accountEmail.trim().lowercase()
     var archiveNoticeAcknowledged by remember(archiveNoticeStore, archiveNoticeAccount) {
@@ -71,23 +78,44 @@ fun TeacherHomeScreen(
     }
 
     ScreenHost(
-        target = TeacherDestination(selectedGroupId, showAddDialog),
+        target = TeacherDestination(selectedGroupId, showAddDialog, reviewEntry),
         screenKey = { it },
-        isBack = { _, to -> to.groupId == null && !to.creatingGroup }
+        isBack = { from, to -> (to.groupId == null && !to.creatingGroup) || (from.review != null && to.review == null) },
+        animateOnWeb = { from, to -> from.review != null || to.review != null }
     ) { destination ->
         if (destination.groupId != null) {
             val groupId = destination.groupId
-            GroupDetailScreen(
-                groupId = groupId, isTeacher = true, viewModel = groupDetailViewModel,
-                teacherHomeworkViewModel = homeworkViewModel,
-                onAcknowledgeArchiveNotice = if (archiveNoticeAcknowledged) null else ({
-                    archiveNoticeStore.acknowledge(archiveNoticeAccount)
-                    archiveNoticeAcknowledged = true
-                }),
-                onBack = { saveOpenGroup(accountEmail, null); selectedGroupId = null; viewModel.load() },
-                onParticipantClick = { userId -> onParticipantClick(groupId, userId) },
-                onInviteClick = { onInviteStudent(groupId) }
-            )
+            val review = destination.review
+            if (review != null) {
+                TeacherHomeworkReviewScreen(
+                    entry = review,
+                    onLoadWorks = { homeworkViewModel.work(groupId, review.assignment.messageId) },
+                    onLoadHistory = { studentId -> homeworkViewModel.history(groupId, review.assignment.messageId, studentId) },
+                    onLoadPhoto = homeworkViewModel::homeworkPhoto,
+                    onLoadFile = homeworkViewModel::homeworkFile,
+                    onReview = homeworkViewModel::review,
+                    onAccepted = { groupDetailViewModel.loadStreaks(groupId, includeHomeworkSuggestions = true) },
+                    onBack = { reviewEntry = null }
+                )
+            } else groupScreenState.SaveableStateProvider(groupId) {
+                GroupDetailScreen(
+                    groupId = groupId, isTeacher = true, viewModel = groupDetailViewModel,
+                    teacherHomeworkViewModel = homeworkViewModel,
+                    onAcknowledgeArchiveNotice = if (archiveNoticeAcknowledged) null else ({
+                        archiveNoticeStore.acknowledge(archiveNoticeAccount)
+                        archiveNoticeAcknowledged = true
+                    }),
+                    onBack = {
+                        groupScreenState.removeState(groupId)
+                        saveOpenGroup(accountEmail, null)
+                        selectedGroupId = null
+                        viewModel.load()
+                    },
+                    onParticipantClick = { userId -> onParticipantClick(groupId, userId) },
+                    onInviteClick = { onInviteStudent(groupId) },
+                    onReviewHomework = { reviewEntry = it }
+                )
+            }
         } else if (destination.creatingGroup) {
             val usernames = remember(newGroupInvitees) {
                 newGroupInvitees.split(UsernameSeparator)

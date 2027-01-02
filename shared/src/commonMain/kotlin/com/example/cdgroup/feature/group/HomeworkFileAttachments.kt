@@ -250,21 +250,23 @@ internal fun HomeworkFilePreviewDialog(file: HomeworkFile, bytes: ByteArray, onD
                         Icon(Icons.Rounded.Close, "Закрыть просмотр", tint = Color.White)
                     }
                 }
-                Box(
-                    (if (kind.audio) Modifier.wrapContentHeight() else Modifier.weight(1f))
-                        .fillMaxWidth().clip(documentShape)
-                        .background(if (kind.audio || previewError) Color.White.copy(alpha = 0.05f) else Color.White)
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), documentShape),
-                    contentAlignment = Alignment.Center
-                ) {
+                val previewContainer = if (kind.audio) {
+                    Modifier.wrapContentHeight()
+                } else {
+                    Modifier.weight(1f)
+                        .clip(documentShape)
+                        .background(if (previewError) Color.White.copy(alpha = 0.05f) else Color.White)
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), documentShape)
+                }
+                Box(previewContainer.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (previewError) {
                         Text(
                             "Предпросмотр недоступен. Скачай оригинал.",
                             Modifier.padding(12.dp), color = Color.White, fontSize = 14.sp
                         )
                     } else {
-                        val previewModifier = if (kind.audio) Modifier.fillMaxWidth() else Modifier.matchParentSize()
-                        HomeworkFilePreview(kind, bytes, previewModifier.padding(1.dp)) { previewError = true }
+                        val previewModifier = if (kind.audio) Modifier.fillMaxWidth() else Modifier.matchParentSize().padding(1.dp)
+                        HomeworkFilePreview(kind, bytes, previewModifier) { previewError = true }
                     }
                 }
                 if (downloadError) {

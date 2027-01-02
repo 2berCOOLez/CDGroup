@@ -276,7 +276,7 @@ internal fun StudentHomeworkSubmissionScreen(
                 } else if (attempt != null) {
                     HomeworkAttemptContent(attempt, onLoadPhoto, previewPhoto, onLoadFile, previewFile, showStatus = false, showComment = !highlightFeedback)
                 }
-                if (attempt != null) HomeworkPreviousAttempts(attempt, onLoadPhoto, previewPhoto, onLoadFile, previewFile, onHistory)
+                if (attempt != null) HomeworkPreviousAttempts(attempt, onLoadPhoto, previewPhoto, onLoadFile, previewFile, onLoad = onHistory)
             }
 
             if (editable || error != null || confirmingDiscard) {

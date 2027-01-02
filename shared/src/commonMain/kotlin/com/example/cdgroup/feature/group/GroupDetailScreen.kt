@@ -64,7 +64,6 @@ import com.example.cdgroup.feature.common.FullscreenPhotoViewer
 import com.example.cdgroup.feature.common.GroupRules
 import com.example.cdgroup.feature.common.PhotoActionMenu
 import com.example.cdgroup.feature.teacher.TeacherHomeworkEntry
-import com.example.cdgroup.feature.teacher.TeacherHomeworkReviewDialog
 import com.example.cdgroup.feature.teacher.TeacherHomeworkState
 import com.example.cdgroup.feature.teacher.TeacherHomeworkViewModel
 import com.example.cdgroup.feature.telegram.TelegramGroupSheet
@@ -108,7 +107,8 @@ fun GroupDetailScreen(
     onParticipantClick: (String) -> Unit,
     onInviteClick: () -> Unit = {},
     teacherHomeworkViewModel: TeacherHomeworkViewModel? = null,
-    onAcknowledgeArchiveNotice: (() -> Unit)? = null
+    onAcknowledgeArchiveNotice: (() -> Unit)? = null,
+    onReviewHomework: (TeacherHomeworkEntry) -> Unit = {}
 ) {
     val haptics = LocalAppHaptics.current
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -124,7 +124,6 @@ fun GroupDetailScreen(
     var showTelegram by remember(groupId) { mutableStateOf(false) }
     var showHomeworkEditor by remember(groupId) { mutableStateOf(false) }
     var editAssignment by remember(groupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
-    var reviewAssignment by remember(groupId) { mutableStateOf<TeacherHomeworkEntry?>(null) }
     var homeworkPublished by remember(groupId) { mutableStateOf(false) }
     LaunchedEffect(groupId, homeworkPublished) {
         if (homeworkPublished) {
@@ -169,7 +168,7 @@ fun GroupDetailScreen(
         GroupOverview(
             state = state,
             fieldsVisible = photoMenu == null && viewingPhoto == null && !showHomeworkEditor &&
-                reviewAssignment == null && editAssignment == null,
+                editAssignment == null,
             isTeacher = isTeacher,
             onBack = goBack,
             onParticipantClick = onParticipantClick,
@@ -183,7 +182,7 @@ fun GroupDetailScreen(
             homeworkPublished = homeworkPublished,
             homeworkState = homeworkState ?: TeacherHomeworkState(groupId = groupId, loading = true),
             onRefreshHomework = { onSuccess -> teacherHomeworkViewModel?.load(groupId, onSuccess) },
-            onReviewHomework = { reviewAssignment = it },
+            onReviewHomework = onReviewHomework,
             onEditHomework = { editAssignment = it },
             bottomClearance = bottomClearance,
             wide = wide,
@@ -198,15 +197,6 @@ fun GroupDetailScreen(
             onClearRemoveError = viewModel::clearRemoveMemberError,
             onMemberRemove = viewModel::removeMember
         )
-    }
-    reviewAssignment?.let { assignment ->
-        if (isTeacher && teacherHomeworkViewModel != null) {
-            TeacherHomeworkReviewDialog(
-                groupId, assignment, teacherHomeworkViewModel,
-                onAccepted = { viewModel.loadStreaks(groupId, includeHomeworkSuggestions = true) },
-                onDismiss = { reviewAssignment = null }
-            )
-        }
     }
     editAssignment?.let { assignment ->
         if (isTeacher && teacherHomeworkViewModel != null) {
