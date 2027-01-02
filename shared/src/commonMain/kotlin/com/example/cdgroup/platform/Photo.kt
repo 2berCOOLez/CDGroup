@@ -6,7 +6,7 @@ import androidx.compose.runtime.Immutable
 class Photo(bytes: ByteArray) {
     private val bytes = bytes.copyOf()
 
-    internal fun decode() = decodePhoto(bytes)
+    internal fun decode(maxSide: Int? = null) = decodePhoto(bytes, maxSide)
 
     internal fun copyBytes() = bytes.copyOf()
 }

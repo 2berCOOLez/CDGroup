@@ -333,6 +333,22 @@ class GroupDetailViewModel(
         }.toMap().toPersistentMap()
     }
 
+    // The server owns tie-breaking and decides which balances are visible.
+    private suspend fun loadBunRanking(groupId: String): List<RankedBunBalance> =
+        client.postgrest.rpc("get_group_bun_ranking", buildJsonObject {
+            put("p_group_id", groupId)
+        }).decodeList<RankedBunBalance>()
+
+    private fun GroupDetailState.withBunRanking(ranking: List<RankedBunBalance>): GroupDetailState {
+        val balances = persistentMapOf<String, Int>().builder()
+        val places = persistentMapOf<String, Int>().builder()
+        for (row in ranking) {
+            places[row.studentId] = row.place
+            row.balance?.let { balances[row.studentId] = it }
+        }
+        return copy(bunBalances = balances.build(), bunPlaces = places.build())
+    }
+
     fun loadBuns(groupId: String) {
         val snapshot = currentState()
         if (!snapshot.isReadyFor(groupId) || snapshot.loadingBuns || snapshot.updatingBuns) return
@@ -340,14 +356,9 @@ class GroupDetailViewModel(
         mutableState.value = snapshot.copy(group = null, loadingBuns = true, bunLoadFailed = false)
         dataScope.launch {
             try {
-                val ranking = client.postgrest.rpc("get_group_bun_ranking", buildJsonObject {
-                    put("p_group_id", groupId)
-                }).decodeList<RankedBunBalance>()
+                val ranking = loadBunRanking(groupId)
                 if (version == groupLoadVersion) {
-                    mutableState.value = mutableState.value.copy(
-                        bunBalances = ranking.mapNotNull { row -> row.balance?.let { row.studentId to it } }
-                            .toMap().toPersistentMap(),
-                        bunPlaces = ranking.associate { it.studentId to it.place }.toPersistentMap(),
+                    mutableState.value = mutableState.value.withBunRanking(ranking).copy(
                         loadingBuns = false,
                         pendingBunAdjustments = pendingBunAdjustments(groupId)
                     )
@@ -397,16 +408,10 @@ class GroupDetailViewModel(
                     )
                     onSuccess()
                 }
-                // The server owns ranking rules, including ties and visibility of balances.
-                val ranking = client.postgrest.rpc("get_group_bun_ranking", buildJsonObject {
-                    put("p_group_id", groupId)
-                }).decodeList<RankedBunBalance>()
-                val current = mutableState.value
+                if (version != groupLoadVersion) return@launch
+                val ranking = loadBunRanking(groupId)
                 if (version == groupLoadVersion) {
-                    mutableState.value = current.copy(
-                        bunBalances = ranking.mapNotNull { row -> row.balance?.let { row.studentId to it } }
-                            .toMap().toPersistentMap(),
-                        bunPlaces = ranking.associate { it.studentId to it.place }.toPersistentMap(),
+                    mutableState.value = mutableState.value.withBunRanking(ranking).copy(
                         updatingBuns = false,
                         bunLoadFailed = false
                     )

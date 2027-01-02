@@ -134,8 +134,8 @@ fun GroupDetailScreen(
     }
     var photoMenu by remember(groupId) { mutableStateOf<GroupPhoto?>(null) }
     var viewingPhoto by remember(groupId) { mutableStateOf<Photo?>(null) }
-    val avatarPicker = rememberPhotoPicker(512, viewModel::setAvatar)
-    val coverPicker = rememberPhotoPicker(1200, viewModel::setCover)
+    val avatarPicker = rememberPhotoPicker(512, onResult = viewModel::setAvatar)
+    val coverPicker = rememberPhotoPicker(1200, onResult = viewModel::setCover)
     GroupDetailLayout(
         groupId = groupId,
         state = state,

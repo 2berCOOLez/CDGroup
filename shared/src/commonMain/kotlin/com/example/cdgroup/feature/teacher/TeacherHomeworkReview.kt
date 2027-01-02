@@ -17,6 +17,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +31,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.cdgroup.feature.common.FullscreenPhotoViewer
 import com.example.cdgroup.feature.group.HomeworkAttempt
+import com.example.cdgroup.feature.group.HomeworkFile
+import com.example.cdgroup.feature.group.HomeworkFilePreviewDialog
 import com.example.cdgroup.feature.group.HomeworkAttemptContent
 import com.example.cdgroup.feature.group.HomeworkPreviousAttempts
 import com.example.cdgroup.feature.group.HomeworkReviewCommentLimit
@@ -40,6 +44,8 @@ import com.example.cdgroup.feature.group.HomeworkWorkButton
 import com.example.cdgroup.feature.group.HomeworkWorkDialog
 import com.example.cdgroup.feature.group.HomeworkWorkError
 import com.example.cdgroup.feature.group.HomeworkWorkField
+import com.example.cdgroup.platform.Photo
+import com.example.cdgroup.ui.navigation.LocalScreenActive
 import com.example.cdgroup.ui.theme.LocalAppColors
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import kotlinx.coroutines.CancellationException
@@ -74,6 +80,10 @@ internal fun TeacherHomeworkReviewDialog(
     var loadError by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
+    var viewingPhoto by remember { mutableStateOf<Photo?>(null) }
+    val previewPhoto: (Photo) -> Unit = { viewingPhoto = it }
+    var viewingFile by remember { mutableStateOf<Pair<HomeworkFile, ByteArray>?>(null) }
+    val previewFile: (HomeworkFile, ByteArray) -> Unit = { file, bytes -> viewingFile = file to bytes }
     val selected = queue?.firstOrNull { it.student.userId == selectedStudent }
     val attempt = selected?.attempt
     val colors = LocalAppColors.current
@@ -156,33 +166,37 @@ internal fun TeacherHomeworkReviewDialog(
             }
             HomeworkWorkButton("Закрыть", goBack, Modifier.fillMaxWidth())
         } else {
-            HomeworkAttemptContent(attempt)
-            HomeworkPreviousAttempts(attempt) { viewModel.history(groupId, messageId, attempt.studentId) }
+            HomeworkAttemptContent(attempt, viewModel::homeworkPhoto, previewPhoto, viewModel::homeworkFile, previewFile)
+            HomeworkPreviousAttempts(attempt, viewModel::homeworkPhoto, previewPhoto, viewModel::homeworkFile, previewFile) {
+                viewModel.history(groupId, messageId, attempt.studentId)
+            }
             saveError?.let { HomeworkWorkError(it) }
             if (loading || loadError) {
                 if (loadError) HomeworkWorkButton("Обновить ответ", onClick = { retry++ })
             } else if (attempt.status == HomeworkReviewStatus.Pending) {
-                TeacherHomeworkReviewForm(attempt, saving) { accept, comment ->
-                    if (!saving) {
-                        saving = true
-                        saveError = null
-                        scope.launch {
-                            try {
-                                val reviewed = viewModel.review(attempt, accept, comment)
-                                queue = queue?.map { if (it.student.userId == reviewed.studentId) it.copy(attempt = reviewed) else it }
-                                if (reviewed.status == HomeworkReviewStatus.Accepted) onAccepted()
-                            } catch (cause: CancellationException) {
-                                throw cause
-                            } catch (cause: PostgrestRestException) {
-                                if (cause.code == "PT409") {
-                                    saveError = "Ответ изменился. Проверь обновлённую версию перед решением."
-                                    loading = true
-                                    retry++
-                                } else saveError = "Не удалось сохранить проверку. Попробуй ещё раз."
-                            } catch (_: Exception) {
-                                saveError = "Не удалось сохранить проверку. Попробуй ещё раз."
-                            } finally {
-                                saving = false
+                CompositionLocalProvider(LocalScreenActive provides (LocalScreenActive.current && viewingPhoto == null && viewingFile == null)) {
+                    TeacherHomeworkReviewForm(attempt, saving) { accept, comment ->
+                        if (!saving) {
+                            saving = true
+                            saveError = null
+                            scope.launch {
+                                try {
+                                    val reviewed = viewModel.review(attempt, accept, comment)
+                                    queue = queue?.map { if (it.student.userId == reviewed.studentId) it.copy(attempt = reviewed) else it }
+                                    if (reviewed.status == HomeworkReviewStatus.Accepted) onAccepted()
+                                } catch (cause: CancellationException) {
+                                    throw cause
+                                } catch (cause: PostgrestRestException) {
+                                    if (cause.code == "PT409") {
+                                        saveError = "Ответ изменился. Проверь обновлённую версию перед решением."
+                                        loading = true
+                                        retry++
+                                    } else saveError = "Не удалось сохранить проверку. Попробуй ещё раз."
+                                } catch (_: Exception) {
+                                    saveError = "Не удалось сохранить проверку. Попробуй ещё раз."
+                                } finally {
+                                    saving = false
+                                }
                             }
                         }
                     }
@@ -191,6 +205,8 @@ internal fun TeacherHomeworkReviewDialog(
             HomeworkWorkButton("К списку работ", goBack, Modifier.fillMaxWidth(), enabled = !saving)
         }
     }
+    viewingPhoto?.let { photo -> FullscreenPhotoViewer(photo) { viewingPhoto = null } }
+    viewingFile?.let { (file, bytes) -> HomeworkFilePreviewDialog(file, bytes) { viewingFile = null } }
 }
 
 @Composable

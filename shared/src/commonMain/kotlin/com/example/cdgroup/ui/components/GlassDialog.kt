@@ -53,6 +53,7 @@ internal fun GlassDialog(
     panelModifier: Modifier = Modifier.safeDrawingPadding(),
     enter: EnterTransition = fadeIn(tween(120)),
     panelPadding: Dp = 24.dp,
+    panelBorderColor: Color? = null,
     content: @Composable () -> Unit
 ) {
     val dismiss = rememberUpdatedState {
@@ -99,7 +100,14 @@ internal fun GlassDialog(
                     .background(backgroundBaseColor, RoundedCornerShape(cornerRadius)),
                 enter = enter
             ) {
-                Box(Modifier.fillMaxWidth().glassCard(cornerRadius, opacity = backgroundOpacity, surfaceColor = LocalAppColors.current.dialogSurface)) {
+                Box(
+                    Modifier.fillMaxWidth().glassCard(
+                        cornerRadius,
+                        opacity = backgroundOpacity,
+                        borderColor = panelBorderColor,
+                        surfaceColor = LocalAppColors.current.dialogSurface
+                    )
+                ) {
                     content()
                 }
             }

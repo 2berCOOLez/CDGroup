@@ -76,17 +76,27 @@ private object WebBackNavigation {
 internal actual fun dynamicColorScheme(darkTheme: Boolean): ColorScheme? = null
 
 @Composable
-internal actual fun rememberPhotoPicker(maxSize: Int, onResult: (ByteArray?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(
+    maxSize: Int, onProcessing: (Boolean) -> Unit, onResult: (ByteArray?) -> Unit
+): () -> Unit {
     val scope = rememberCoroutineScope()
     val callback = rememberUpdatedState(onResult)
+    val processing = rememberUpdatedState(onProcessing)
     return {
         val picker = document.createElement("input") as HTMLInputElement
         picker.type = "file"
         picker.accept = "image/*"
         picker.onchange = {
             picker.files?.item(0)?.let { file ->
+                processing.value(true)
                 preparePhoto(file, maxSize) { bytes ->
-                    scope.launch { callback.value(bytes) }
+                    scope.launch {
+                        try {
+                            callback.value(bytes)
+                        } finally {
+                            processing.value(false)
+                        }
+                    }
                 }
             }
         }
@@ -132,8 +142,13 @@ private fun readBytes(blob: Blob, onResult: (ByteArray?) -> Unit) {
     reader.readAsArrayBuffer(blob)
 }
 
-internal actual fun decodePhoto(bytes: ByteArray): ImageBitmap? =
-    runCatching { Image.makeFromEncoded(bytes).toComposeImageBitmap() }.getOrNull()
+internal actual fun decodePhoto(bytes: ByteArray, maxSide: Int?): ImageBitmap? = runCatching {
+    val image = Image.makeFromEncoded(bytes)
+    if (maxSide != null && (image.width !in 1..maxSide || image.height !in 1..maxSide)) {
+        image.close()
+        null
+    } else image.toComposeImageBitmap()
+}.getOrNull()
 
 internal actual fun connectionError(causes: List<Throwable>): String? = null
 

@@ -12,9 +12,13 @@ internal expect fun BackHandler(enabled: Boolean = true, onBack: () -> Unit)
 internal expect fun dynamicColorScheme(darkTheme: Boolean): ColorScheme?
 
 @Composable
-internal expect fun rememberPhotoPicker(maxSize: Int, onResult: (ByteArray?) -> Unit): () -> Unit
+internal expect fun rememberPhotoPicker(
+    maxSize: Int,
+    onProcessing: (Boolean) -> Unit = {},
+    onResult: (ByteArray?) -> Unit
+): () -> Unit
 
-internal expect fun decodePhoto(bytes: ByteArray): ImageBitmap?
+internal expect fun decodePhoto(bytes: ByteArray, maxSide: Int? = null): ImageBitmap?
 
 private val emailPattern = Regex("[^\\s@]+@[^\\s@.]+(?:\\.[^\\s@.]+)+")
 

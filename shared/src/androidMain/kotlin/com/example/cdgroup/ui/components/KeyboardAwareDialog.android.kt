@@ -2,6 +2,7 @@ package com.example.cdgroup.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -30,3 +31,6 @@ internal actual fun KeyboardAwareDialog(
 internal actual fun HomeworkDialog(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
     KeyboardAwareDialog(onDismissRequest, content)
 }
+
+@Composable
+internal actual fun keyboardViewportPadding(active: Boolean): Modifier = Modifier

@@ -6,11 +6,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -34,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.cdgroup.platform.Photo
 import com.example.cdgroup.ui.components.GlassDialog
 import com.example.cdgroup.ui.components.HomeworkDialog
 import com.example.cdgroup.ui.components.PlatformTextField
@@ -108,7 +111,7 @@ internal fun HomeworkWorkDialog(
             onDismissRequest = dismiss,
             dismissEnabled = !busy,
             maxWidth = 480.dp,
-            panelModifier = Modifier.safeDrawingPadding().imePadding(),
+            panelModifier = Modifier.statusBarsPadding().navigationBarsPadding().displayCutoutPadding().imePadding(),
             panelPadding = 12.dp,
             backgroundBaseColor = colors.dialogSurface
         ) {
@@ -170,7 +173,15 @@ internal fun HomeworkWorkField(
 }
 
 @Composable
-internal fun HomeworkAttemptContent(attempt: HomeworkAttempt) {
+internal fun HomeworkAttemptContent(
+    attempt: HomeworkAttempt,
+    onLoadPhoto: suspend (String, String) -> Photo,
+    onPreviewPhoto: (Photo) -> Unit,
+    onLoadFile: HomeworkFileLoader,
+    onPreviewFile: (HomeworkFile, ByteArray) -> Unit,
+    showStatus: Boolean = true,
+    showComment: Boolean = true
+) {
     val colors = LocalAppColors.current
     val uriHandler = LocalUriHandler.current
     Column(
@@ -178,7 +189,7 @@ internal fun HomeworkAttemptContent(attempt: HomeworkAttempt) {
             .border(1.dp, colors.cardBorder, homeworkWorkShape).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        HomeworkStatusBadge(attempt.status)
+        if (showStatus) HomeworkStatusBadge(attempt.status)
         val whenSubmitted = formatHomeworkDeadline(Instant.parse(attempt.submittedAt))
         Text(
             "Попытка ${attempt.number} · $whenSubmitted МСК",
@@ -198,7 +209,9 @@ internal fun HomeworkAttemptContent(attempt: HomeworkAttempt) {
             Text(attempt.url, color = colors.primaryText, fontSize = 13.sp)
             HomeworkWorkButton("Открыть ссылку", onClick = { uriHandler.openUri(attempt.url) })
         }
-        HomeworkReviewComment(attempt)
+        HomeworkPhotoAttachments(attempt.photoIds.map { HomeworkAnswerPhoto(it) }, attempt.id, onLoadPhoto, onPreviewPhoto)
+        HomeworkFileAttachments(attempt.files.map { HomeworkFileDraft(it) }, attempt.id, onLoadFile, onPreviewFile)
+        if (showComment) HomeworkReviewComment(attempt)
     }
 }
 
@@ -213,7 +226,14 @@ internal fun HomeworkReviewComment(attempt: HomeworkAttempt) {
 }
 
 @Composable
-internal fun HomeworkPreviousAttempts(attempt: HomeworkAttempt, onLoad: suspend () -> List<HomeworkAttempt>) {
+internal fun HomeworkPreviousAttempts(
+    attempt: HomeworkAttempt,
+    onLoadPhoto: suspend (String, String) -> Photo,
+    onPreviewPhoto: (Photo) -> Unit,
+    onLoadFile: HomeworkFileLoader,
+    onPreviewFile: (HomeworkFile, ByteArray) -> Unit,
+    onLoad: suspend () -> List<HomeworkAttempt>
+) {
     if (attempt.number <= 1) return
     var expanded by remember(attempt.id) { mutableStateOf(false) }
     var retry by remember(attempt.id) { mutableStateOf(0) }
@@ -238,7 +258,7 @@ internal fun HomeworkPreviousAttempts(attempt: HomeworkAttempt, onLoad: suspend 
         when {
             error -> HomeworkWorkButton("Повторить загрузку попыток", onClick = { retry++ })
             previous == null -> Text("Загружаем попытки…", color = LocalAppColors.current.secondaryText, fontSize = 13.sp)
-            else -> previous.orEmpty().forEach { HomeworkAttemptContent(it) }
+            else -> previous.orEmpty().forEach { HomeworkAttemptContent(it, onLoadPhoto, onPreviewPhoto, onLoadFile, onPreviewFile) }
         }
     }
 }

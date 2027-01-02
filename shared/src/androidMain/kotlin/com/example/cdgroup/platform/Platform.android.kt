@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.os.Build
 import androidx.activity.compose.BackHandler as AndroidBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -42,45 +43,59 @@ internal actual fun dynamicColorScheme(darkTheme: Boolean): ColorScheme? {
 }
 
 @Composable
-internal actual fun rememberPhotoPicker(maxSize: Int, onResult: (ByteArray?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(
+    maxSize: Int, onProcessing: (Boolean) -> Unit, onResult: (ByteArray?) -> Unit
+): () -> Unit {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     val callback = rememberUpdatedState(onResult)
+    val processing = rememberUpdatedState(onProcessing)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                try {
-                    resolver.openInputStream(uri)?.use(BitmapFactory::decodeStream)?.let { toJpeg(it, maxSize) }
-                } catch (_: IOException) {
-                    null
-                } catch (_: SecurityException) {
-                    null
+            processing.value(true)
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    try {
+                        val source = ImageDecoder.createSource(resolver, uri)
+                        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                            val size = info.size
+                            val scale = minOf(1f, maxSize.toFloat() / maxOf(size.width, size.height))
+                            decoder.setTargetSize(
+                                (size.width * scale).toInt().coerceAtLeast(1),
+                                (size.height * scale).toInt().coerceAtLeast(1)
+                            )
+                        }
+                        try {
+                            ByteArrayOutputStream().use { output ->
+                                if (bitmap.compress(Bitmap.CompressFormat.JPEG, 82, output)) output.toByteArray() else null
+                            }
+                        } finally {
+                            bitmap.recycle()
+                        }
+                    } catch (_: IOException) {
+                        null
+                    } catch (_: SecurityException) {
+                        null
+                    }
                 }
+                callback.value(bytes)
+            } finally {
+                processing.value(false)
             }
-            callback.value(bytes)
         }
     }
     return { picker.launch("image/*") }
 }
 
-private fun toJpeg(image: Bitmap, maxSize: Int): ByteArray? {
-    val scale = minOf(1f, maxSize.toFloat() / maxOf(image.width, image.height))
-    val resized = if (scale < 1f) Bitmap.createScaledBitmap(
-        image, (image.width * scale).toInt().coerceAtLeast(1),
-        (image.height * scale).toInt().coerceAtLeast(1), true
-    ) else image
-    return try {
-        ByteArrayOutputStream().use { output ->
-            if (resized.compress(Bitmap.CompressFormat.JPEG, 82, output)) output.toByteArray() else null
-        }
-    } finally {
-        if (resized !== image) resized.recycle()
-        image.recycle()
+internal actual fun decodePhoto(bytes: ByteArray, maxSide: Int?): ImageBitmap? {
+    if (maxSide != null) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth !in 1..maxSide || bounds.outHeight !in 1..maxSide) return null
     }
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
 }
-
-internal actual fun decodePhoto(bytes: ByteArray): ImageBitmap? =
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
 
 internal actual fun connectionError(causes: List<Throwable>): String? = when {
     causes.any { it is UnknownHostException || it is ConnectException } ->

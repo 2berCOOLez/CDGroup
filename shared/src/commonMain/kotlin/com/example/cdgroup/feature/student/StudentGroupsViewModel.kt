@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.cdgroup.data.SessionViewModel
 import com.example.cdgroup.feature.group.Group
 import com.example.cdgroup.feature.group.GroupRepository
+import com.example.cdgroup.feature.group.HomeworkAnswerPhoto
 import com.example.cdgroup.feature.group.HomeworkAssignmentKey
+import com.example.cdgroup.feature.group.HomeworkFileDraft
 import com.example.cdgroup.feature.group.HomeworkAttempt
 import com.example.cdgroup.feature.group.HomeworkReviewStatus
 import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -156,10 +159,13 @@ class StudentGroupsViewModel(
     private var loadJob: Job? = null
     private var homeworkJob: Job? = null
     private var archiveJob: Job? = null
-    private var homeworkStatusJob: Job? = null
     private val submissions = HomeworkSubmissionRepository(client)
 
     internal suspend fun homeworkAttempts(key: HomeworkAssignmentKey): List<HomeworkAttempt> = submissions.history(key)
+
+    internal suspend fun homeworkFile(attemptId: String, fileId: String) = submissions.file(attemptId, fileId)
+
+    internal suspend fun homeworkPhoto(attemptId: String, photoId: String) = submissions.photo(attemptId, photoId)
 
     fun load(onSuccess: (() -> Unit)? = null) {
         loadJob?.cancel()
@@ -190,6 +196,7 @@ class StudentGroupsViewModel(
         homeworkJob = dataScope.launch {
             try {
                 val groups = client.postgrest.rpc("get_student_homework_for_submission").decodeList<HomeworkRow>()
+                currentCoroutineContext().ensureActive()
                 mutableState.value = mutableState.value.copy(
                     homework = groups.map(HomeworkRow::group).toPersistentList(),
                     homeworkLoading = false,
@@ -199,6 +206,7 @@ class StudentGroupsViewModel(
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
                 mutableState.value = mutableState.value.copy(homeworkLoading = false, homeworkError = true)
             }
         }
@@ -246,14 +254,16 @@ class StudentGroupsViewModel(
         requestId: String,
         answer: String,
         url: String,
+        photos: List<HomeworkAnswerPhoto>,
+        files: List<HomeworkFileDraft>,
         onSaved: () -> Unit
     ) {
         updateHomework(key) {
             try {
                 val saved = if (attempt?.status == HomeworkReviewStatus.Pending) {
-                    submissions.edit(attempt, answer, url)
+                    submissions.edit(attempt, answer, url, photos, files)
                 } else {
-                    submissions.submit(key, requestId, attempt?.id, answer, url)
+                    submissions.submit(key, requestId, attempt?.id, answer, url, photos, files)
                 }
                 updateHomeworkAttempt(key, saved)
                 onSaved()
@@ -269,20 +279,26 @@ class StudentGroupsViewModel(
         }
     }
 
-    private fun updateHomeworkAttempt(key: HomeworkAssignmentKey, attempt: HomeworkAttempt?) {
+    private suspend fun updateHomeworkAttempt(key: HomeworkAssignmentKey, attempt: HomeworkAttempt?) {
+        currentCoroutineContext().ensureActive()
         val current = mutableState.value
-        val archive = current.homeworkArchive
+        val groupIndex = current.homework.indexOfFirst { it.id == key.groupId && it.current.messageId == key.messageId }
         mutableState.value = current.copy(
-            homework = current.homework.map { group ->
-                if (group.id == key.groupId && group.current.messageId == key.messageId) group.copy(attempt = attempt)
-                else group
-            }.toPersistentList(),
-            homeworkArchive = if (archive?.groupId == key.groupId) archive.copy(
-                assignments = archive.assignments.map { item ->
-                    if (item.assignment.messageId == key.messageId) item.copy(attempt = attempt) else item
-                }.toPersistentList()
-            ) else archive
+            homework = if (groupIndex < 0) current.homework else {
+                current.homework.set(groupIndex, current.homework[groupIndex].copy(attempt = attempt))
+            },
+            homeworkArchive = current.homeworkArchive?.updateAssignment(key) { it.copy(attempt = attempt) }
         )
+    }
+
+    private fun StudentHomeworkArchive.updateAssignment(
+        key: HomeworkAssignmentKey,
+        update: (ArchivedStudentHomework) -> ArchivedStudentHomework
+    ): StudentHomeworkArchive {
+        if (groupId != key.groupId) return this
+        val index = assignments.indexOfFirst { it.assignment.messageId == key.messageId }
+        if (index < 0) return this
+        return copy(assignments = assignments.set(index, update(assignments[index])))
     }
 
     internal fun clearHomeworkActionError(key: HomeworkAssignmentKey) {
@@ -295,19 +311,18 @@ class StudentGroupsViewModel(
     internal fun setArchivedHomeworkDone(groupId: String, item: ArchivedStudentHomework, done: Boolean) {
         if (item.assignment.acceptsSubmissions) return
         val messageId = item.assignment.messageId
-        updateHomework(HomeworkAssignmentKey(groupId, messageId)) {
+        val key = HomeworkAssignmentKey(groupId, messageId)
+        updateHomework(key) {
             client.postgrest.rpc("set_student_homework_done", buildJsonObject {
                 put("p_group_id", groupId)
                 put("p_message_id", messageId)
                 put("p_done", done)
             })
+            currentCoroutineContext().ensureActive()
             val current = mutableState.value
-            val archive = current.homeworkArchive?.takeIf { it.groupId == groupId } ?: return@updateHomework
-            mutableState.value = current.copy(homeworkArchive = archive.copy(
-                assignments = archive.assignments.map {
-                    if (it.assignment.messageId == messageId) it.copy(completed = done) else it
-                }.toPersistentList()
-            ))
+            mutableState.value = current.copy(
+                homeworkArchive = current.homeworkArchive?.updateAssignment(key) { it.copy(completed = done) }
+            )
         }
     }
 
@@ -317,18 +332,19 @@ class StudentGroupsViewModel(
             savingHomework = key,
             homeworkStatusErrorKey = null, homeworkStatusError = null
         )
-        homeworkStatusJob = dataScope.launch {
+        dataScope.launch {
             try {
                 action()
             } catch (cause: CancellationException) {
                 throw cause
             } catch (_: Exception) {
+                ensureActive()
                 mutableState.value = mutableState.value.copy(
                     homeworkStatusErrorKey = key,
                     homeworkStatusError = "Не удалось сохранить. Попробуй ещё раз."
                 )
             } finally {
-                mutableState.value = mutableState.value.copy(savingHomework = null)
+                if (isActive) mutableState.value = mutableState.value.copy(savingHomework = null)
             }
         }
     }
@@ -395,11 +411,9 @@ class StudentGroupsViewModel(
 
     fun reset() {
         cancelRequests()
-        loadJob?.cancel()
-        homeworkJob?.cancel()
-        archiveJob?.cancel()
-        homeworkStatusJob?.cancel()
+        loadJob = null
+        homeworkJob = null
+        archiveJob = null
         mutableState.value = StudentGroupsState()
     }
-
 }

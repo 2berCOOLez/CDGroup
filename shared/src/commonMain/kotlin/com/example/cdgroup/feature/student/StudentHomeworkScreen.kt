@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -32,9 +31,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Immutable
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -47,6 +45,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -57,11 +56,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.cdgroup.feature.group.HomeworkAssignmentKey
-import com.example.cdgroup.feature.group.HomeworkArchiveRetentionNotice
-import com.example.cdgroup.feature.group.HomeworkWorkError
-import com.example.cdgroup.ui.theme.LocalAppColors
 import com.example.cdgroup.feature.group.GroupBadgeColor
+import com.example.cdgroup.feature.group.HomeworkArchiveRetentionNotice
+import com.example.cdgroup.feature.group.HomeworkAssignmentKey
+import com.example.cdgroup.feature.group.HomeworkStatusBadge
+import com.example.cdgroup.feature.group.HomeworkWorkError
+import com.example.cdgroup.feature.group.formatHomeworkDeadline
 import com.example.cdgroup.feature.group.resolveGroupBadgeColor
 import com.example.cdgroup.platform.BackHandler
 import com.example.cdgroup.platform.Photo
@@ -73,8 +73,9 @@ import com.example.cdgroup.ui.components.GlassBackButton
 import com.example.cdgroup.ui.components.GlassInk
 import com.example.cdgroup.ui.components.GlassMuted
 import com.example.cdgroup.ui.components.GlassRefreshButton
-import com.example.cdgroup.ui.components.glassCard
 import com.example.cdgroup.ui.components.RoundedButton
+import com.example.cdgroup.ui.components.glassCard
+import com.example.cdgroup.ui.theme.LocalAppColors
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -103,11 +104,12 @@ internal fun StudentHomeworkScreen(
     state: StudentGroupsState,
     onBack: () -> Unit,
     onRefresh: (() -> Unit) -> Unit,
-    viewModel: StudentGroupsViewModel,
-    onOpenArchive: (StudentHomeworkGroup) -> Unit
+    onOpenArchive: (StudentHomeworkGroup) -> Unit,
+    onOpenSubmission: (StudentHomeworkSubmissionTarget) -> Unit
 ) {
     BackHandler(onBack = onBack)
     val canUpdate = state.canChangeHomework
+    val groupsById = remember(state.groups) { state.groups.associateBy { it.id } }
     val status = when {
         state.homeworkLoading -> null
         state.homeworkError -> "Не удалось загрузить задания"
@@ -133,15 +135,16 @@ internal fun StudentHomeworkScreen(
                     item(key = "status") { Text(status, color = GlassMuted) }
                 }
                 items(state.homework, key = { it.id }) { group ->
+                    val savedGroup = groupsById[group.id]
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HomeworkGroupHeader(
                             group,
-                            avatar = state.groups.firstOrNull { it.id == group.id }?.avatar,
-                            badge = resolveGroupBadgeColor(state.groups.firstOrNull { it.id == group.id }?.badgeColor, group.id),
+                            avatar = savedGroup?.avatar,
+                            badge = resolveGroupBadgeColor(savedGroup?.badgeColor, group.id),
                             onOpenArchive = { onOpenArchive(group) },
                             archiveEnabled = state.savingHomework == null
                         )
-                        CurrentStudentHomeworkCard(group, state, viewModel, canUpdate && !state.homeworkError)
+                        CurrentStudentHomeworkCard(group, canUpdate && !state.homeworkError, onOpenSubmission)
                     }
                 }
             }
@@ -155,7 +158,8 @@ internal fun StudentHomeworkArchiveScreen(
     state: StudentGroupsState,
     viewModel: StudentGroupsViewModel,
     onBack: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onOpenSubmission: (StudentHomeworkSubmissionTarget) -> Unit
 ) {
     BackHandler(onBack = onBack)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -182,16 +186,20 @@ internal fun StudentHomeworkArchiveScreen(
                 if (archive != null) items(archive.assignments, key = { it.assignment.messageId }) { item ->
                     val enabled = state.canChangeHomework
                     val key = HomeworkAssignmentKey(archive.groupId, item.assignment.messageId)
-                    HomeworkCard(
+                    ArchivedStudentHomeworkCard(
                         item.assignment,
                         postedAt = item.postedAt,
-                        compactDiscord = !item.assignment.acceptsSubmissions,
+                        headerAction = if (item.assignment.acceptsSubmissions) {
+                            { HomeworkStatusBadge(item.attempt?.status) }
+                        } else null,
                         feedback = item.attempt?.let { attempt -> { StudentHomeworkSubmissionFeedback(attempt) } }
                     ) {
                         if (item.assignment.acceptsSubmissions) {
-                            StudentHomeworkSubmissionActions(
-                                key,
-                                item.attempt, state, viewModel, enabled
+                            StudentHomeworkSubmissionAction(
+                                item.attempt, enabled,
+                                onOpen = {
+                                    onOpenSubmission(StudentHomeworkSubmissionTarget(archive.groupId, item.assignment, item.postedAt, item.attempt))
+                                }
                             )
                         } else {
                             HomeworkCompletionToggle(item.completed == true, enabled) {
@@ -313,9 +321,8 @@ private fun HomeworkGroupHeader(
 @Composable
 private fun CurrentStudentHomeworkCard(
     group: StudentHomeworkGroup,
-    state: StudentGroupsState,
-    viewModel: StudentGroupsViewModel,
-    enabled: Boolean
+    enabled: Boolean,
+    onOpenSubmission: (StudentHomeworkSubmissionTarget) -> Unit
 ) {
     val assignment = group.current
     val accent = GlassAccent
@@ -352,14 +359,16 @@ private fun CurrentStudentHomeworkCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                StudentHomeworkSubmissionActions(
-                    HomeworkAssignmentKey(group.id, assignment.messageId),
-                    attempt, state, viewModel,
+                StudentHomeworkSubmissionAction(
+                    attempt,
                     enabled = enabled && assignment.acceptsSubmissions,
+                    onOpen = {
+                        onOpenSubmission(StudentHomeworkSubmissionTarget(group.id, assignment, group.postedAt, attempt))
+                    },
                     currentCard = true
                 )
             }
-            if (discordUrl != null) DiscordButton(enabled = true, secondary = true) {
+            if (discordUrl != null) DiscordButton(secondary = true) {
                 uriHandler.openUri(discordUrl)
             }
         }
@@ -367,19 +376,20 @@ private fun CurrentStudentHomeworkCard(
 }
 
 @Composable
-internal fun HomeworkCard(
+private fun ArchivedStudentHomeworkCard(
     assignment: StudentHomework,
-    postedAt: Instant? = null,
-    compactDiscord: Boolean = false,
-    title: String? = null,
-    feedback: (@Composable () -> Unit)? = null,
-    completion: (@Composable () -> Unit)? = null
+    postedAt: Instant?,
+    headerAction: (@Composable () -> Unit)?,
+    feedback: (@Composable () -> Unit)?,
+    completion: @Composable () -> Unit
 ) {
     Column(
         Modifier.fillMaxWidth().glassCard(22.dp, opacity = 0.75f).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        HomeworkContent(assignment, postedAt, compactDiscord, title, afterDetails = feedback, completion = completion)
+        HomeworkContent(
+            assignment, postedAt, headerAction = headerAction, afterDetails = feedback, completion = completion
+        )
     }
 }
 
@@ -395,7 +405,7 @@ internal fun prepareHomeworkPresentation(
     assignment: StudentHomework,
     postedAt: Instant?,
     timeZone: TimeZone,
-    accent: Color = com.example.cdgroup.ui.theme.LightAppColors.accentBlue
+    accent: Color
 ) = HomeworkPresentation(
     date = postedAt?.toLocalDateTime(timeZone)?.date?.format(archiveDateFormat),
     content = homeworkWithLinks(assignment.content, accent),
@@ -408,7 +418,6 @@ internal fun HomeworkContent(
     assignment: StudentHomework,
     postedAt: Instant? = null,
     compactDiscord: Boolean = false,
-    title: String? = null,
     current: Boolean = false,
     presentation: HomeworkPresentation? = null,
     showDeadline: Boolean = true,
@@ -424,21 +433,20 @@ internal fun HomeworkContent(
     }
     val discordUrl = display.discordUrl
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (title != null) {
-            Text(title, color = GlassInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
-        }
-        display.date?.let { date ->
+        if (display.date != null || headerAction != null) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    if (current) "$date • Актуальное" else date,
-                    modifier = Modifier.weight(1f).padding(end = if (headerAction != null) 8.dp else 0.dp),
-                    color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium
-                )
+                Box(Modifier.weight(1f)) {
+                    display.date?.let { date ->
+                        Text(
+                            if (current) "$date • Актуальное" else date,
+                            color = GlassMuted, fontSize = 13.sp, fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
                 headerAction?.invoke()
             }
         }
@@ -448,14 +456,17 @@ internal fun HomeworkContent(
             HorizontalDivider(color = GlassMuted.copy(alpha = 0.14f))
         }
         if (completion != null) {
-            FlowRow(
+            Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                completion()
-                if (discordUrl != null) DiscordButton(compact = compactDiscord) { uriHandler.openUri(discordUrl) }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    completion()
+                }
+                if (discordUrl != null) DiscordButton(secondary = true) {
+                    uriHandler.openUri(discordUrl)
+                }
             }
         } else if (discordUrl != null) {
             DiscordButton(Modifier.align(Alignment.End), compact = compactDiscord) { uriHandler.openUri(discordUrl) }
@@ -466,7 +477,7 @@ internal fun HomeworkContent(
 @Composable
 private fun HomeworkAssignmentDetails(assignment: StudentHomework, display: HomeworkPresentation, showDeadline: Boolean) {
     if (showDeadline) assignment.dueAt?.let {
-        Text("Срок: ${com.example.cdgroup.feature.group.formatHomeworkDeadline(it)} МСК", color = GlassMuted, fontSize = 13.sp)
+        Text("Срок: ${formatHomeworkDeadline(it)} МСК", color = GlassMuted, fontSize = 13.sp)
     }
     if (display.content.isNotBlank()) {
         Text(display.content, color = GlassInk, fontSize = 16.sp, lineHeight = 23.sp)
@@ -480,7 +491,6 @@ private fun HomeworkAssignmentDetails(assignment: StudentHomework, display: Home
 private fun DiscordButton(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
-    enabled: Boolean = true,
     secondary: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -489,15 +499,12 @@ private fun DiscordButton(
     RoundedButton(
         onClick = onClick,
         modifier = if (secondary) modifier.heightIn(min = 44.dp) else modifier,
-        enabled = enabled,
         shape = RoundedCornerShape(14.dp),
         border = if (secondary) BorderStroke(1.dp, colors.cardBorder) else null,
         colors = when {
             secondary -> ButtonDefaults.buttonColors(
                 containerColor = colors.subtleFill,
-                contentColor = discordTint,
-                disabledContainerColor = colors.subtleFill,
-                disabledContentColor = colors.secondaryText
+                contentColor = discordTint
             )
             compact -> ButtonDefaults.buttonColors(containerColor = colors.teacherFill, contentColor = colors.teacherText)
             else -> ButtonDefaults.buttonColors(containerColor = discordIndigo, contentColor = Color.White)

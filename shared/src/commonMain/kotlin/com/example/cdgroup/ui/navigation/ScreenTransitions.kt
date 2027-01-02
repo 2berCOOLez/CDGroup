@@ -26,10 +26,11 @@ internal fun <T> ScreenHost(
     screenKey: (T) -> Any,
     isBack: (from: T, to: T) -> Boolean,
     modifier: Modifier = Modifier.fillMaxSize(),
+    animateOnWeb: ((from: T, to: T) -> Boolean)? = null,
     content: @Composable (T) -> Unit
 ) {
     val parentActive = LocalScreenActive.current
-    if (!navigationAnimationsEnabled) {
+    if (!navigationAnimationsEnabled && animateOnWeb == null) {
         Box(modifier) {
             key(screenKey(target)) {
                 CompositionLocalProvider(LocalScreenActive provides parentActive) {
@@ -45,11 +46,14 @@ internal fun <T> ScreenHost(
         contentKey = screenKey,
         transitionSpec = { (EnterTransition.None togetherWith ExitTransition.None).using(null) }
     ) { screen ->
-        val goingBack = isBack(navigation.segment.initialState, navigation.segment.targetState)
+        val from = navigation.segment.initialState
+        val to = navigation.segment.targetState
+        val animate = navigationAnimationsEnabled || animateOnWeb?.invoke(from, to) == true
+        val goingBack = isBack(from, to)
         val enteringOffset = if (goingBack) -0.02f else 0.04f
         val exitingOffset = if (goingBack) 0.04f else -0.02f
-        val enterDuration = if (goingBack) 200 else 220
-        val exitDuration = if (goingBack) 200 else 180
+        val enterDuration = if (!animate) 0 else if (goingBack) 200 else 220
+        val exitDuration = if (!animate) 0 else if (goingBack) 200 else 180
         val opacity = transition.animateFloat(
             transitionSpec = { tween(if (targetState == EnterExitState.Visible) enterDuration else exitDuration) },
             label = "Screen opacity"

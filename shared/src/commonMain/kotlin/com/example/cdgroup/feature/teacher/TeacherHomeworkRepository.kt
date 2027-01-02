@@ -7,6 +7,7 @@ import com.example.cdgroup.feature.group.HomeworkAttempt
 import com.example.cdgroup.feature.group.HomeworkSubmissionRepository
 import com.example.cdgroup.feature.group.PreviousHomeworkLimit
 import com.example.cdgroup.feature.student.StudentHomework
+import com.example.cdgroup.platform.Photo
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -31,6 +32,8 @@ interface TeacherHomeworkRepository {
     suspend fun recent(groupId: String): List<TeacherHomeworkEntry>
     suspend fun work(groupId: String, messageId: String): List<TeacherHomeworkWork>
     suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt>
+    suspend fun file(attemptId: String, fileId: String): ByteArray
+    suspend fun photo(attemptId: String, photoId: String): Photo
     suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt
     suspend fun editContent(groupId: String, assignment: StudentHomework, content: String)
 }
@@ -92,6 +95,10 @@ class SupabaseTeacherHomeworkRepository(private val client: SupabaseClient) : Te
 
     override suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt> =
         submissions.history(HomeworkAssignmentKey(groupId, messageId), studentId)
+
+    override suspend fun file(attemptId: String, fileId: String): ByteArray = submissions.file(attemptId, fileId)
+
+    override suspend fun photo(attemptId: String, photoId: String): Photo = submissions.photo(attemptId, photoId)
 
     override suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt =
         submissions.review(attempt, accept, comment)

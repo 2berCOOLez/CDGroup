@@ -69,6 +69,10 @@ class TeacherHomeworkViewModel(private val repository: TeacherHomeworkRepository
     internal suspend fun history(groupId: String, messageId: String, studentId: String): List<HomeworkAttempt> =
         repository.history(groupId, messageId, studentId)
 
+    internal suspend fun homeworkFile(attemptId: String, fileId: String) = repository.file(attemptId, fileId)
+
+    internal suspend fun homeworkPhoto(attemptId: String, photoId: String) = repository.photo(attemptId, photoId)
+
     internal suspend fun review(attempt: HomeworkAttempt, accept: Boolean, comment: String): HomeworkAttempt =
         repository.review(attempt, accept, comment)
 

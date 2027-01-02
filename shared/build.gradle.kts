@@ -132,6 +132,10 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.ktor.client.android)
         }
+        jsMain.dependencies {
+            implementation(npm("docx-preview", "0.3.7"))
+            implementation(npm("fflate", "0.8.2"))
+        }
 
     }
 }

@@ -74,7 +74,12 @@ Desktop.ini
 !/deploy/telegram/
 /deploy/telegram/*
 !/deploy/telegram/bot.py
-/supabase/
+/supabase/*
+!/supabase/migrations/
+/supabase/migrations/*
+!/supabase/migrations/20261231120000_homework_attempt_photos.sql
+!/supabase/migrations/20270102050000_homework_attempt_files.sql
+!/supabase/migrations/20270102060000_homework_file_limits.sql
 /tests/
 **/src/test/
 **/src/*Test/

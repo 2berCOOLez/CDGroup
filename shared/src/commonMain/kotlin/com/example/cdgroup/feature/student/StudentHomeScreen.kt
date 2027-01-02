@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +72,7 @@ private sealed interface StudentScreen {
     data object Dashboard : StudentScreen
     data object Homework : StudentScreen
     data class HomeworkArchive(val groupId: String) : StudentScreen
+    data class HomeworkSubmission(val opened: StudentHomeworkSubmissionTarget, val origin: StudentScreen) : StudentScreen
     data class Group(val id: String) : StudentScreen
 }
 
@@ -90,13 +92,22 @@ fun StudentHomeScreen(
     var screen by remember(accountEmail) {
         mutableStateOf<StudentScreen>(restoreOpenGroup(accountEmail)?.let { StudentScreen.Group(it) } ?: StudentScreen.Dashboard)
     }
+    val homeworkState = rememberSaveableStateHolder()
     ScreenHost(
         target = screen,
         screenKey = { it },
         isBack = { from, to ->
-            to == StudentScreen.Dashboard || (from is StudentScreen.HomeworkArchive && to == StudentScreen.Homework)
-        }
+            to == StudentScreen.Dashboard || (from is StudentScreen.HomeworkArchive && to == StudentScreen.Homework) ||
+                (from is StudentScreen.HomeworkSubmission && to == from.origin)
+        },
+        animateOnWeb = { from, to -> from is StudentScreen.HomeworkSubmission || to is StudentScreen.HomeworkSubmission }
     ) { destination ->
+        val openSubmission: (StudentHomeworkSubmissionTarget) -> Unit = { opened ->
+            if (screen == destination) {
+                viewModel.clearHomeworkActionError(opened.key)
+                screen = StudentScreen.HomeworkSubmission(opened, destination)
+            }
+        }
         when (destination) {
             is StudentScreen.Group -> GroupDetailScreen(
                 groupId = destination.id,
@@ -105,25 +116,57 @@ fun StudentHomeScreen(
                 onBack = { saveOpenGroup(accountEmail, null); screen = StudentScreen.Dashboard; viewModel.load() },
                 onParticipantClick = { userId -> onParticipantClick(destination.id, userId) }
             )
-            StudentScreen.Homework -> StudentHomeworkScreen(
-                state = state,
-                onBack = { screen = StudentScreen.Dashboard },
-                onRefresh = viewModel::loadHomework,
-                viewModel = viewModel,
-                onOpenArchive = { group ->
-                    if (viewModel.openHomeworkArchive(group)) screen = StudentScreen.HomeworkArchive(group.id)
+            StudentScreen.Homework -> homeworkState.SaveableStateProvider("homework") {
+                StudentHomeworkScreen(
+                    state = state,
+                    onBack = { screen = StudentScreen.Dashboard },
+                    onRefresh = viewModel::loadHomework,
+                    onOpenArchive = { group ->
+                        if (viewModel.openHomeworkArchive(group)) screen = StudentScreen.HomeworkArchive(group.id)
+                    },
+                    onOpenSubmission = openSubmission
+                )
+            }
+            is StudentScreen.HomeworkArchive -> homeworkState.SaveableStateProvider("archive/${destination.groupId}") {
+                StudentHomeworkArchiveScreen(
+                    archive = state.homeworkArchive?.takeIf { it.groupId == destination.groupId },
+                    state = state,
+                    viewModel = viewModel,
+                    onBack = {
+                        screen = StudentScreen.Homework
+                        viewModel.loadHomework()
+                    },
+                    onRetry = viewModel::loadHomeworkArchive,
+                    onOpenSubmission = openSubmission
+                )
+            }
+            is StudentScreen.HomeworkSubmission -> {
+                val opened = destination.opened
+                val current = if (destination.origin is StudentScreen.HomeworkArchive) {
+                    state.homeworkArchive?.takeIf { it.groupId == opened.groupId }
+                        ?.assignments?.firstOrNull { it.assignment.messageId == opened.assignment.messageId }
+                        ?.let { opened.copy(assignment = it.assignment, postedAt = it.postedAt, attempt = it.attempt) }
+                } else {
+                    state.homework.firstOrNull { it.id == opened.groupId && it.current.messageId == opened.assignment.messageId }
+                        ?.let { opened.copy(assignment = it.current, postedAt = it.postedAt, attempt = it.attempt) }
                 }
-            )
-            is StudentScreen.HomeworkArchive -> StudentHomeworkArchiveScreen(
-                archive = state.homeworkArchive?.takeIf { it.groupId == destination.groupId },
-                state = state,
-                viewModel = viewModel,
-                onBack = {
-                    screen = StudentScreen.Homework
-                    viewModel.loadHomework()
-                },
-                onRetry = viewModel::loadHomeworkArchive
-            )
+                val close = { if (screen == destination) screen = destination.origin }
+                StudentHomeworkSubmissionScreen(
+                    opened = opened,
+                    current = current,
+                    busy = state.savingHomework == opened.key,
+                    canSave = state.canChangeHomework &&
+                        (destination.origin is StudentScreen.HomeworkArchive || !state.homeworkError),
+                    error = state.homeworkStatusError.takeIf { state.homeworkStatusErrorKey == opened.key },
+                    onBack = close,
+                    onHistory = { viewModel.homeworkAttempts(opened.key) },
+                    onLoadPhoto = viewModel::homeworkPhoto,
+                    onLoadFile = viewModel::homeworkFile,
+                    onSave = { requestId, answer, url, photos, files ->
+                        viewModel.saveHomeworkAnswer(opened.key, opened.attempt, requestId, answer, url, photos, files, close)
+                    }
+                )
+            }
             StudentScreen.Dashboard -> Box(Modifier.fillMaxSize()) {
                 StudentDashboard(
                     studentName = studentName,
